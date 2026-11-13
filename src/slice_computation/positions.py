@@ -82,7 +82,7 @@ def _station_offset(p, near, tree):
 
 
 def even_spacing(pts, path, spacing=2.0, offset=0.0, min_depth=3.0, max_depth=20.0, bin_len=0.5,
-                 min_bin_pts=3, edge_radius=0.3, snap_radius=0.5, max_road_pts=200_000, seed=0):
+                 min_bin_pts=3, edge_radius=0.3, snap_radius=0.5, max_road_pts=200_000, seed=0, band_halfwidth=2.0):
     """Sites every `spacing` m along each curb, at world-fixed positions.
 
     1. Boundary points: visible road points within `edge_radius` m of a visible sidewalk point,
@@ -102,7 +102,7 @@ def even_spacing(pts, path, spacing=2.0, offset=0.0, min_depth=3.0, max_depth=20
 
     Returns sites like depth_bands: dict(id, depth, candidates, mask) plus side and station;
     id = "left_38.0" (side and station in m), depth = the anchor's distance in front of the camera,
-    candidates = the single anchor, mask = all visible road / sidewalk points.
+    candidates = the single anchor, mask = visible road / sidewalk points within ±band_halfwidth m of the anchor's depth (as in the notebook)
     """
     from scipy.spatial import cKDTree
 
@@ -167,6 +167,7 @@ def even_spacing(pts, path, spacing=2.0, offset=0.0, min_depth=3.0, max_depth=20
             depth = float((np.r_[anchor, ground_z] - cam_pos) @ cam_fwd)
             if not min_depth <= depth <= max_depth:          # distance cap applies to the slice itself
                 continue
+            band = ground & (np.abs(pts["depth"] - depth) <= band_halfwidth)   # as in the notebook
             sites.append(dict(id=f"{side_name}_{s_k:.1f}", depth=depth, candidates=anchor[None, :],
-                              mask=ground, side=side_name, station=float(s_k)))
+                              mask=band, side=side_name, station=float(s_k)))
     return sites
