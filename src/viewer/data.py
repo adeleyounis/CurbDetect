@@ -1,8 +1,6 @@
 """
 Data side of the curb viewer: load one frame's .npz and precompute everything the viewer draws.
-No GUI code here, so it can be used and tested on its own:
-
-    from viewer_data import Frame
+    from data import Frame
     fr = Frame("../outputs/slices/<file>.npz")
     fr.slices[0]["rise_cm"], fr.order["left"]
 
@@ -12,6 +10,7 @@ Per slice, on top of what results_io.load_frame_results gives:
     h               height above road of each of its points (for colouring)
     uv_*            pixel positions of points, profile, centre, curb edges and markers
     edges_xyz       bottom and top curb edge, as 3D segments along the curb
+    pad_xyz         4 corners of the slice's invisible click pad (curb +- PAD_MARGIN, edge length)
     dim_*           marker geometry: step (model), ext (fits extended), ramp (width), rise (bands)
 
 Coordinates: world XYZ in metres. `local()` subtracts `origin`, which the viewer sets to one
@@ -30,6 +29,7 @@ import analyze_boundary
 import results_io
 
 DEFAULT_EDGE_LENGTH = 1.0   # m, curb edge lines when the file doesn't record an along-curb length
+PAD_MARGIN = 0.5            # m of road / sidewalk each side of the ramp covered by the (invisible) click pad
 
 
 class Frame:
@@ -76,7 +76,7 @@ class Frame:
             self._build_edges(s)
             self._build_dims(s)
 
-        # slices of each curb, nearest first: what ← / → step through
+        # slices of each curb, nearest first: what arrow keys step through
         self.order = {side: sorted((k for k, s in enumerate(self.slices) if s["side"] == side),
                                    key=lambda k: self.slices[k]["cam_depth"])
                       for side in ("left", "right", "unknown")}
@@ -143,6 +143,13 @@ class Frame:
             edges.append(np.array([np.r_[p - half * tan, z], np.r_[p + half * tan, z]]))
         s["edges_xyz"] = np.array(edges)                     # (2, 2, 3)
         s["uv_edges"] = [self.to_uv(e) for e in edges]
+        # click pad: a flat quad over the slice, from PAD_MARGIN before the bottom edge to PAD_MARGIN
+        # after the top edge, at the profile's height there (viser can only click meshes, not lines)
+        lo, hi = c - w / 2 - PAD_MARGIN, c + w / 2 + PAD_MARGIN
+        z_lo, z_hi = analyze_boundary.design_matrix(np.array([lo, hi]), c, w) @ beta
+        p_lo, p_hi = mean + lo * nrm, mean + hi * nrm
+        s["pad_xyz"] = np.array([np.r_[p_lo - half * tan, z_lo], np.r_[p_lo + half * tan, z_lo],
+                                 np.r_[p_hi + half * tan, z_hi], np.r_[p_hi - half * tan, z_hi]])
 
     def _build_dims(self, s):
         """Marker geometry on the slice line (world XYZ + pixel uv).

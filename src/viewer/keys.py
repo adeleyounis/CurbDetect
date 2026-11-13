@@ -47,7 +47,7 @@ _KEY_JS = (
 KEY_HELP = """
 | Key | Action |
 |---|---|
-| **← / →** | previous / next slice along the current curb (nearest → farthest) |
+| **← / →** | previous / next slice along the current curb (nearest → farthest, loops around) |
 | **Tab** | jump to the other curb (the slice at the most similar distance) |
 | **Shift + ← / →**, **[ / ]** | previous / next frame |
 | **L** | lock / unlock the camera between frames (off = the view follows the car) |
@@ -57,7 +57,7 @@ KEY_HELP = """
 | **C** | view from the car's camera |
 | **Home** | re-centre the view on this frame |
 | **Esc** / **?** | close / open this window |
-| click an orb | select that slice |
+| click a slice | select it |
 | W A S D / Q E / ↑ ↓ | move / raise / tilt the 3D camera |
 | mouse | left-drag orbit · right-drag pan · scroll zoom |
 """

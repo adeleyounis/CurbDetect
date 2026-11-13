@@ -138,12 +138,12 @@ class CurbViewer:
         return min(vis, key=lambda k: self.fr.slices[k]["cam_depth"])
 
     def step(self, d):
-        """← / →: the previous / next slice on the same curb, by distance from the camera (stops at the ends)."""
+        """← / →: the previous / next slice on the same curb, by distance from the camera.
+        Loops: → on the farthest goes to the nearest, ← on the nearest to the farthest."""
         side = self.fr.slices[self.sel]["side"]
         seq = [k for k in self.fr.order[side] if k in self.visible()]
         if self.sel in seq:
-            i = min(max(seq.index(self.sel) + d, 0), len(seq) - 1)
-            self.select(seq[i])
+            self.select(seq[(seq.index(self.sel) + d) % len(seq)])
 
     def other_side(self):
         """Tab: the slice on the other curb at the most similar distance."""
@@ -327,7 +327,7 @@ class CurbViewer:
         pc = dict(point_shape="circle", point_shading="gradient", precision="float32")
         self.handles["ctx"] = sc.add_point_cloud("/world/context", fr.local(fr.ctx_xyz), self._colors("ctx"),
                                                  point_size=0.02, **pc)
-        for k, s in enumerate(fr.slices):
+        for k, s in enumerate(fr.slices):        # per slice: points, profile, edges, orb, label, click pad
             col = vf.SIDE_COLOR[s["side"]]
             curve = fr.local(s["curve_xyz"]) + LIFT
             h = dict(
@@ -344,7 +344,12 @@ class CurbViewer:
                                    f"ramp {s['fit']['width'] * 100:.0f} cm",
                                    position=fr.local(s["anchor_3d"]) + [0, 0, 0.3], anchor="bottom-center"),
             )
-            h["orb"].on_click(lambda _, k=k: self.select(k))
+            # invisible click pad over the slice: clicking anywhere on the slice selects it
+            h["pad"] = sc.add_mesh_simple(f"/world/slice_{k}/pad", fr.local(s["pad_xyz"]) + LIFT,
+                                          np.array([[0, 1, 2], [0, 2, 3]], np.uint32), color=col,
+                                          opacity=0.0, side="double", cast_shadow=False, receive_shadow=False)
+            for node in (h["orb"], h["pad"]):
+                node.on_click(lambda _, k=k: self.select(k))
             self.handles[k] = h
 
         self.cam_fov = 2 * np.arctan2(fr.H / 2, fr.P[1, 1])
@@ -406,6 +411,7 @@ class CurbViewer:
                     h[line].colors = color      # always a single colour: per-vertex arrays turn lines grey
                     h[line].thickness = thick[0] if selected else thick[1]
                 h["orb"].visible = on
+                h["pad"].visible = on
                 h["orb"].color = tuple(int(c) for c in color)
                 h["orb"].scale = self._orb_scale(1.3 if selected else 1.0)
                 # the selected slice's numbers are on its markers instead
