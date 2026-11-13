@@ -1,0 +1,10 @@
+"""
+Curb slice computation, in four stages (one file each):
+
+    points.py     1. which points: load a photo's LiDAR points (chunks, projection, visibility)
+    positions.py  2. where slices go (now: one per camera-depth band)
+    measure.py    3. measure one slice (the boundary estimator in analyze_boundary.py)
+    slices_io.py  4. save / load one .npz per photo
+
+run_slicer.py (in src/) runs them; test_pipeline.py checks them on a synthetic street.
+"""

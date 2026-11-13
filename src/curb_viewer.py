@@ -76,8 +76,7 @@ class CurbViewer:
     def _header(self):
         fr = self.fr
         along = f"{fr.along_length:g} m" if fr.along_length else "no limit (~4 m)"
-        failed = int(np.isnan(fr.meta["all_heights_cm"]).sum())
-        return (f"**{fr.seq}** · frame **{fr.frame}** · {fr.K} slices ({failed} failed bands) · "
+        return (f"**{fr.seq}** · frame **{fr.frame}** · {fr.K} of {fr.n_sites} slices fitted · "
                 f"along-curb length: {along}")
 
     def switch_frame(self, i):
@@ -117,7 +116,7 @@ class CurbViewer:
         following the car -> same curb side, most similar distance from the camera."""
         vis = self.visible()
         if locked:
-            d = [np.linalg.norm(self.fr.slices[k]["anchor_3d"][:2] - prev["anchor_3d"][:2]) for k in vis]
+            d = [np.linalg.norm(self.fr.slices[k]["curb_center"][:2] - prev["curb_center"][:2]) for k in vis]
             return vis[int(np.argmin(d))]
         same_side = [k for k in vis if self.fr.slices[k]["side"] == prev["side"]] or vis
         return min(same_side, key=lambda k: abs(self.fr.slices[k]["cam_depth"] - prev["cam_depth"]))
@@ -224,7 +223,7 @@ class CurbViewer:
 
         with g.add_folder("Slice"):
             self.side_filter = g.add_dropdown("Curb side", ["Both", "Left", "Right"])
-            self.slice_dd = g.add_dropdown("Slice", ["-"], hint="slice · side · rise · step · distance")
+            self.slice_dd = g.add_dropdown("Slice", ["-"], hint="slice · side · step · ramp · distance")
             g.add_html(key_html(self.key_port))
             self.info = g.add_markdown("")
         self._fill_slice_dropdown()
@@ -247,8 +246,8 @@ class CurbViewer:
             self.show_all_pts = g.add_checkbox("Points of all slices", False)
             self.show_labels = g.add_checkbox("Height labels", True)
             self.show_markers = g.add_checkbox("Height / ramp markers", True,
-                                               hint="Selected slice: teal = local rise, red = model step, "
-                                                    "green = ramp width, grey = fits extended to the curb centre")
+                                               hint="Selected slice: red = step height, green = ramp width, "
+                                                    "grey = road / sidewalk fits extended to the curb centre")
             self.show_cam = g.add_checkbox("Camera position", True)
             self.lock_cam = g.add_checkbox("Lock camera between frames", False,
                                            hint="Off: the view follows the car. On: the view stays fixed, to "
@@ -338,11 +337,10 @@ class CurbViewer:
                 edges=sc.add_line_segments(f"/world/slice_{k}/edges", fr.local(s["edges_xyz"]) + LIFT, col,
                                            thickness=8, thickness_units="screen"),
                 orb=sc.add_icosphere(f"/world/slice_{k}/orb", radius=1.0, color=col,
-                                     position=fr.local(s["anchor_3d"])),
+                                     position=fr.local(s["curb_center"])),
                 label=sc.add_label(f"/world/slice_{k}/label",
-                                   f"{k}: rise {s['rise_cm']:.1f} · step {s['step_cm']:.1f} · "
-                                   f"ramp {s['fit']['width'] * 100:.0f} cm",
-                                   position=fr.local(s["anchor_3d"]) + [0, 0, 0.3], anchor="bottom-center"),
+                                   f"{k}: step {s['step_cm']:.1f} · ramp {s['ramp_width_cm']:.0f} cm",
+                                   position=fr.local(s["curb_center"]) + [0, 0, 0.3], anchor="bottom-center"),
             )
             # invisible click pad over the slice: clicking anywhere on the slice selects it
             h["pad"] = sc.add_mesh_simple(f"/world/slice_{k}/pad", fr.local(s["pad_xyz"]) + LIFT,
@@ -382,15 +380,11 @@ class CurbViewer:
             lines("ext", s["dim_ext"], vf.EXT_COLOR, 2),
             lines("ramp", [s["dim_ramp"]], vf.RAMP_COLOR, 6),
             lines("step", [s["dim_step"]], vf.STEP_COLOR, 7),
-            sc.add_label("/world/markers/step_label", f"step {s['step_cm']:.1f} cm (model)",
+            sc.add_label("/world/markers/step_label", f"step {s['step_cm']:.1f} cm",
                          position=L(s["dim_step"][1]) + [0, 0, 0.05], anchor="bottom-center"),
-            sc.add_label("/world/markers/ramp_label", f"ramp {s['fit']['width'] * 100:.0f} cm",
+            sc.add_label("/world/markers/ramp_label", f"ramp {s['ramp_width_cm']:.0f} cm",
                          position=L(s["dim_ramp"]).mean(0) - [0, 0, 0.05], anchor="top-center"),
         ]
-        if s["dim_rise"]:
-            nodes += [lines("rise", s["dim_rise"], vf.RISE_COLOR, 6),
-                      sc.add_label("/world/markers/rise_label", f"rise {s['rise_cm']:.1f} cm",
-                                   position=L(s["dim_rise"][2][1]) + [0, 0, 0.12], anchor="bottom-left")]
         self.handles["markers"] = nodes
 
     def _refresh_scene(self):
@@ -448,7 +442,7 @@ class CurbViewer:
 
     def _focus(self, client):
         s = self.fr.slices[self.sel]
-        a = self.fr.local(s["anchor_3d"]) * [1, 1, self.exag]
+        a = self.fr.local(s["curb_center"]) * [1, 1, self.exag]
         n = np.r_[s["normal"], 0]
         along = np.cross([0, 0, 1], n)
         with client.atomic():
