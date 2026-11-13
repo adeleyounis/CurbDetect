@@ -37,9 +37,11 @@ def visible_mask(u, v, z, W, H, k=5, tol=0.7):
     return z <= local_min[v_i, u_i] + tol
 
 
-def load_frame(root, seq=DEFAULT_SEQ, split=DEFAULT_SPLIT, cam_id=0, frame=250):
+def load_frame(root, seq=DEFAULT_SEQ, split=DEFAULT_SPLIT, cam_id=0, frame=250, cloud=None):
     """Load the static cloud, pose, calibration and image path for one frame, and project.
 
+    cloud: optional point cloud dict (xyz, semantic, ...) to use instead of the frame's chunk(s),
+           e.g. a single chunk, to compare chunks.
     Returns a dict with the cloud, the visible points (u, v, z, idx), the camera and the image path.
     """
     root = Path(root)
@@ -48,8 +50,9 @@ def load_frame(root, seq=DEFAULT_SEQ, split=DEFAULT_SPLIT, cam_id=0, frame=250):
     if frame not in poses:
         raise KeyError(f"frame {frame} has no pose in cam0_to_world.txt")
     cam_to_world = poses[frame]
-    chunks = data_loader.list_static_chunks(root, split, seq)
-    cloud = data_loader.load_cloud_for_frame(chunks, frame)
+    if cloud is None:
+        chunks = data_loader.list_static_chunks(root, split, seq)
+        cloud = data_loader.load_cloud_for_frame(chunks, frame)
     u, v, z, idx = data_loader.project(cloud["xyz"], cam_to_world, proj_matrix, W, H)
     vis = visible_mask(u, v, z, W, H)
     return dict(cloud=cloud, u=u[vis], v=v[vis], z=z[vis], idx=idx[vis],
@@ -59,11 +62,14 @@ def load_frame(root, seq=DEFAULT_SEQ, split=DEFAULT_SPLIT, cam_id=0, frame=250):
 
 
 def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num=5, seed=0,
-               band_halfwidth=2.0):
+               band_halfwidth=2.0, along_length=None):
     """One boundary fit per camera-depth band (the notebook's run_experiment, without plotting).
 
     seed=None reproduces the notebook exactly (random candidates every run);
     an int makes the run reproducible (band i uses seed + i).
+
+    along_length: metres of curb each slice uses, centred on its anchor (None = no limit, i.e. the
+    original behaviour, ~4 m in practice: bounded by the 6 m window and the 4 m depth band).
 
     Each entry: depth, height_cm, sidewalk_slope, fit, result (estimator output or None),
     anchor, side ("left"/"right"/None), cloud_idx (indices into fr["cloud"] of the slice's points),
@@ -83,8 +89,9 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
         anchors = analyze_boundary.boundary_candidates(depth_cloud, road_id, sidewalk_id,
                                                        n=candidate_num, seed=band_seed)
         result, anchor_used = None, None
+        kw = {} if along_length is None else dict(along_half=along_length / 2)
         for anchor in anchors:  # first candidate that gives a fit, as in the notebook
-            cand = analyze_boundary.boundary_estimator(depth_cloud, anchor, road_id, sidewalk_id)
+            cand = analyze_boundary.boundary_estimator(depth_cloud, anchor, road_id, sidewalk_id, **kw)
             if cand is not None:
                 result, anchor_used = cand, anchor
                 break
@@ -108,7 +115,7 @@ def slices_filename(seq, cam_id, frame):
     return f"{seq}_cam{cam_id}_frame{frame:06d}_slices.npz"
 
 
-def save_frame(fr, results, out_dir, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, **kwargs):
+def save_frame(fr, results, out_dir, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, along_length=None, **kwargs):
     """Write the frame's slices to <out_dir>/<seq>_cam<id>_frame<NNNNNN>_slices.npz."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -116,4 +123,4 @@ def save_frame(fr, results, out_dir, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, *
     return results_io.save_frame_results(
         path, results, fr["cloud"], fr["idx"], fr["cam_to_world"], fr["proj_matrix"], fr["img_path"],
         frame=fr["frame"], seq=fr["seq"], cam_id=fr["cam_id"],
-        road_id=road_id, sidewalk_id=sidewalk_id, **kwargs)
+        road_id=road_id, sidewalk_id=sidewalk_id, along_length=along_length, **kwargs)

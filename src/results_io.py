@@ -12,7 +12,7 @@ import numpy as np
 
 import analyze_boundary
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: adds along_length_m
 
 
 def _to_image(points_xyz, cam_to_world, proj_matrix):
@@ -43,7 +43,7 @@ def sample_profile(res, n_samples=200):
 
 def save_frame_results(path, results, cloud, vis_idx, cam_to_world, proj_matrix,
                        image_path, *, frame, seq, cam_id, road_id, sidewalk_id,
-                       n_curve=200, context_margin=3.0, context_max=40_000, seed=0):
+                       n_curve=200, context_margin=3.0, context_max=40_000, seed=0, along_length=None):
     """
     results      : list returned by run_experiment (one entry per depth band; failed bands
                    have result=None). Each successful entry needs "result" with "fit" and
@@ -70,6 +70,7 @@ def save_frame_results(path, results, cloud, vis_idx, cam_to_world, proj_matrix,
         all_depths=np.array([r["depth"] for r in results], float),
         all_heights_cm=np.array([r["height_cm"] for r in results], float),
         n_slices=np.int64(K),
+        along_length_m=np.float64(np.nan if along_length is None else along_length),  # NaN = no limit
     )
 
     distances, anchors_3d, normals, means, curves = [], [], [], [], []

@@ -52,12 +52,12 @@ class Report:
         return cond
 
 
-def check_frame(fr, road_id, sidewalk_id, out_dir, n=10, candidate_num=5, seed=0, make_png=True):
+def check_frame(fr, road_id, sidewalk_id, out_dir, n=10, candidate_num=5, seed=0, make_png=True, along_length=None):
     rep = Report()
     cloud = fr["cloud"]
     print(f"\n=== frame {fr['frame']} ({len(cloud['xyz']):,} pts, {len(fr['idx']):,} visible) ===")
 
-    results = run_slices(fr, road_id, sidewalk_id, n, candidate_num, seed)
+    results = run_slices(fr, road_id, sidewalk_id, n, candidate_num, seed, along_length=along_length)
     good = [r for r in results if r["result"] is not None]
     for i, r in enumerate(results, 1):
         print(f"  #{i:02d} depth={r['depth']:5.1f} m  height={r['height_cm']:6.1f} cm  side={r['side']}")
@@ -85,7 +85,7 @@ def check_frame(fr, road_id, sidewalk_id, out_dir, n=10, candidate_num=5, seed=0
                f"{tag}: beta reproduces fit_curve")
 
     # 2. regression against the original estimator (same anchor -> same numbers)
-    if analyze_boundary_old is not None:
+    if analyze_boundary_old is not None and along_length is None:
         same = True
         for r in good:
             band = r["band"]
@@ -101,10 +101,10 @@ def check_frame(fr, road_id, sidewalk_id, out_dir, n=10, candidate_num=5, seed=0
             same &= old is not None and np.allclose(old["pts"], r["result"]["pts"])
         rep.ok(same, "new estimator == original estimator on the same anchors")
     else:
-        print("  [skip] no analyze_boundary_old.py found, regression check skipped")
+        print("  [skip] regression check skipped (no analyze_boundary_old.py, or --along-length is set)")
 
     # 3. same seed -> same results
-    again = run_slices(fr, road_id, sidewalk_id, n, candidate_num, seed)
+    again = run_slices(fr, road_id, sidewalk_id, n, candidate_num, seed, along_length=along_length)
     rep.ok(all(np.array_equal(a["height_cm"], b["height_cm"], equal_nan=True) for a, b in zip(results, again)),
            f"seed={seed} gives identical heights on a second run")
 
@@ -117,7 +117,7 @@ def check_frame(fr, road_id, sidewalk_id, out_dir, n=10, candidate_num=5, seed=0
 
     # 5. save -> load round trip
     try:
-        npz = sp.save_frame(fr, results, out_dir, road_id, sidewalk_id)
+        npz = sp.save_frame(fr, results, out_dir, road_id, sidewalk_id, along_length=along_length)
         meta, slices = results_io.load_frame_results(npz)
         rep.ok(len(slices) == len(good), f"reloaded {len(slices)} slices (allow_pickle=False)")
         rt = True
@@ -193,6 +193,7 @@ def main():
     ap.add_argument("--n", type=int, default=10, help="number of depth bands")
     ap.add_argument("--candidates", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--along-length", type=float, default=None, help="metres of curb per slice (default: no limit)")
     ap.add_argument("--road-id", type=int, default=sp.ROAD_ID)
     ap.add_argument("--sidewalk-id", type=int, default=sp.SIDEWALK_ID)
     ap.add_argument("--out", type=Path, default=Path.cwd().parent / "outputs" / "checks")
@@ -207,7 +208,8 @@ def main():
             print(f"\n=== frame {frame}: could not load ({type(e).__name__}: {e}) ===")
             summary[frame] = "not loaded"
             continue
-        rep = check_frame(fr, args.road_id, args.sidewalk_id, args.out, args.n, args.candidates, args.seed)
+        rep = check_frame(fr, args.road_id, args.sidewalk_id, args.out, args.n, args.candidates, args.seed,
+                          along_length=args.along_length)
         summary[frame] = f"{rep.fails} fail, {rep.warns} warn"
 
     print("\n=== summary ===")

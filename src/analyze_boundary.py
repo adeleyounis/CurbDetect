@@ -22,7 +22,7 @@ def design_matrix(x, c, width):
     if width == 0:  # quadratic road -> step -> linear sidewalk
         return np.where((x >= c)[:, None], side_features, road_features)
 
-    # no real instantaneous curb, always a slight lsope 
+    # no real instantaneous curb, always a slight slope 
     lo, hi = c - width / 2, c + width / 2
     alpha = np.clip((x - lo) / width, 0.0, 1.0)
 
@@ -44,7 +44,7 @@ def try_fit(width_values, centers, meds, cnt):
         best = None
         sqrt_w = np.sqrt(cnt / np.mean(cnt))
 
-        for i in range(3, len(centers) - 3): # avoid transition regions tooo close to bin edges
+        for i in range(3, len(centers) - 3): # avoid transition regions too close to bin edges
             # midpoint of bins -> corresponds to the centre of the transtion area
             c = 0.5 * (centers[i - 1] + centers[i])
 
@@ -61,7 +61,7 @@ def try_fit(width_values, centers, meds, cnt):
 
         return best
 
-def pca(edge, road, side, points_xyz):
+def pca(edge, road, side, points_xyz, along_half=10.0, center=None):
     mu = edge.mean(0)
     w, v = np.linalg.eigh(np.cov((edge - mu).T))
     t = v[:, np.argmax(w)]
@@ -69,9 +69,14 @@ def pca(edge, road, side, points_xyz):
     if (side.mean(0) - road.mean(0)) @ n < 0: # want normal from road to sidewalk
         n = -n
 
+    # centre the strip on the anchor: slide the origin along the curb to the anchor's position
+    # (the across-curb coordinate is unchanged, since t is perpendicular to n)
+    if center is not None:
+        mu = mu + ((np.asarray(center, float) - mu) @ t) * t
+
     # restrict to a strip around the center
     along = (points_xyz - mu) @ t # distance parallel to curb
-    along = np.abs(along) < 10 # limit parallel points to be wtithin a certain strip
+    along = np.abs(along) < along_half # keep points within +-along_half m of the anchor, along the curb
     across = (points_xyz - mu) @ n # distance perp to curb
     return across, along, mu, n
 
@@ -106,7 +111,10 @@ def boundary_candidates(cloud, road_id, sidewalk_id, n=30, radius=0.3, min_spaci
                 break
     return np.array(picked)
 
-def boundary_estimator(cloud, center_xy, road_id, sidewalk_id, window_width=6.0, edge_radius=0.5, bin_w=0.05):
+def boundary_estimator(cloud, center_xy, road_id, sidewalk_id, window_width=6.0, edge_radius=0.5, bin_w=0.05,
+                       along_half=10.0):
+    # along_half: use only points within +-along_half m of the anchor ALONG the curb.
+    # The default (10 m) is wider than the 6 m window, i.e. no limit (original behaviour).
     xyz = cloud["xyz"]
     semantic = cloud["semantic"]
     center_xy = np.asarray(center_xy, float) # boundary should anchor around a candidate 
@@ -131,7 +139,7 @@ def boundary_estimator(cloud, center_xy, road_id, sidewalk_id, window_width=6.0,
         return None
 
     # PCA - want the largest variance to be our boundary
-    across, along, mean, normal = pca(edge, road, side, point_coords)
+    across, along, mean, normal = pca(edge, road, side, point_coords, along_half, center=center_xy)
     boundary_pt_pos, height, label = across[along], z[along], semantic[idx][along]
     
     road_pos = boundary_pt_pos[label == road_id]

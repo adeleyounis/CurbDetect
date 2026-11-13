@@ -628,8 +628,10 @@ class CurbViewer:
 
     def _header(self):
         fr = self.fr
+        L = float(fr.meta["along_length_m"]) if "along_length_m" in fr.meta else np.nan
+        along = "no limit (~4 m)" if np.isnan(L) else f"{L:g} m"
         return (f"**{fr.meta['seq']}** · frame **{int(fr.meta['frame'])}** · {fr.K} slices "
-                f"({int(np.isnan(fr.meta['all_heights_cm']).sum())} failed bands)")
+                f"({int(np.isnan(fr.meta['all_heights_cm']).sum())} failed bands) · along-curb length: {along}")
 
     def switch_frame(self, i):
         """Replace the whole scene and all panels with another .npz from the list."""

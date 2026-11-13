@@ -5,6 +5,7 @@ Run from src/:
 
     python compute_slices.py --frames 250 325
     python compute_slices.py --range 200 400 25        # frames 200, 225, ..., 375
+    python compute_slices.py --frames 384 --along-length 1 --out ../outputs/slices_1m
     python curb_viewer.py ../outputs/slices/<file>.npz  # then look at a result
 
 Frames that can't be loaded (no pose, no static chunk) or give no fit are reported and skipped.
@@ -35,6 +36,9 @@ def parse_args(argv=None):
     ap.add_argument("--road-id", type=int, default=sp.ROAD_ID)
     ap.add_argument("--sidewalk-id", type=int, default=sp.SIDEWALK_ID)
     ap.add_argument("--context-max", type=int, default=40_000, help="max LiDAR context points saved")
+    ap.add_argument("--along-length", type=float, default=None,
+                    help="metres of curb each slice uses, centred on its anchor (default: no limit = "
+                         "original behaviour, ~4 m). E.g. 1.0")
     ap.add_argument("--out", type=Path, default=Path.cwd().parent / "outputs" / "slices")
     return ap.parse_args(argv)
 
@@ -43,18 +47,21 @@ def main(argv=None):
     a = parse_args(argv)
     frames = a.frames if a.frames else list(range(*a.range))
     seed = None if a.seed < 0 else a.seed
-    print(f"{len(frames)} frame(s) -> {a.out}")
+    print(f"{len(frames)} frame(s) -> {a.out}   (along-curb length: "
+          f"{'no limit' if a.along_length is None else f'{a.along_length:g} m'})")
 
     rows, written = [], []
     for frame in frames:
         try:
             fr = sp.load_frame(a.root, a.seq, a.split, a.cam, frame)
-            results = sp.run_slices(fr, a.road_id, a.sidewalk_id, a.n, a.candidates, seed)
+            results = sp.run_slices(fr, a.road_id, a.sidewalk_id, a.n, a.candidates, seed,
+                                    along_length=a.along_length)
             good = [r for r in results if r["result"] is not None]
             if not good:
                 rows.append((frame, "no fits", "", ""))
                 continue
-            path = sp.save_frame(fr, results, a.out, a.road_id, a.sidewalk_id, context_max=a.context_max)
+            path = sp.save_frame(fr, results, a.out, a.road_id, a.sidewalk_id, along_length=a.along_length,
+                                 context_max=a.context_max)
             sides = [r["side"] for r in good]
             h = np.array([r["height_cm"] for r in good])
             rows.append((frame, f"{len(good)}/{len(results)} fits",
