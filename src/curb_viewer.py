@@ -11,6 +11,7 @@ Controls (click the 3D view first so the page has focus; press ? in the viewer f
   shift + ← / →, [ / ]     previous / next frame (the view follows the car, or stays fixed if locked)
   L                        lock / unlock the camera between frames
   O / Z                    photo: overlay on/off / zoom to the selected slice
+  click on the photo       focus the 3D view on the LiDAR point at that pixel (and select the slice there)
   Tab                      curb side: Both -> Left -> Right
   F / C / Home             focus selected slice / view from camera / re-centre on this frame
   Esc                      clear the picked point (or close the help window)
@@ -338,6 +339,7 @@ def render_overlay(fr, sel, visible, pick=None):
 
 # ----------------------------------------------------------------------------- interactive photo
 PHOTO_LAYERS = ("Ribbons", "Profiles", "Curb edges", "Slice points", "Centres", "Height / ramp markers")
+PHOTO_LAYERS_ON = {"Profiles", "Curb edges", "Slice points", "Height / ramp markers"}  # defaults
 
 
 def _rgba(rgb, a):
@@ -755,9 +757,9 @@ class CurbViewer:
             # (switch_frame returns early when the index is already current, so setting it from keys is safe)
         self.header = g.add_markdown(self._header())
 
-        with g.add_folder("Zoom on selected slice"):
-            blank = np.zeros((10, 10, 3), np.uint8)
-            self.img_zoom = g.add_image(blank, label=None, format="jpeg", jpeg_quality=92)
+        # with g.add_folder("Zoom on selected slice"):
+        #     blank = np.zeros((10, 10, 3), np.uint8)
+        #     self.img_zoom = g.add_image(blank, label=None, format="jpeg", jpeg_quality=92)
 
         with g.add_folder("Slice"):
             self.side_filter = g.add_dropdown("Curb side", ["Both", "Left", "Right"])
@@ -845,8 +847,8 @@ class CurbViewer:
             self.photo_autozoom = g.add_checkbox("Zoom to each selected slice", False)
             self.photo_overlay = g.add_checkbox("Overlay (O)", True, hint="Off = the clean camera image")
             with g.add_folder("Layers", expand_by_default=False):
-                self.photo_layers = {name: g.add_checkbox(name, True) for name in PHOTO_LAYERS}
-        self.photo_panel.float(x=12, y=-12, width=760)  # move / resize / dock it by its header
+                self.photo_layers = {name: g.add_checkbox(name, name in PHOTO_LAYERS_ON) for name in PHOTO_LAYERS}
+        self.photo_panel.float(x=12, y=12, width=760)  # top-left; move / resize / dock it by its header
 
         @self.photo_view.on_click
         def _(_):
@@ -1079,7 +1081,7 @@ class CurbViewer:
 
     def _render_photo(self):
         _, zoom = render_overlay(self.fr, self.sel, self.visible(), self.pick)
-        self.img_zoom.image = zoom
+        # self.img_zoom.image = zoom
         layers = {n for n, cb in self.photo_layers.items() if cb.value} if self.photo_overlay.value else set()
         self.photo.figure = photo_figure(self.fr, self.sel, self.visible(), self.pick, layers,
                                          (*self.view, self.view_rev))
