@@ -1,3 +1,6 @@
 KITTI-360
 .DS_STORE
 /pycache/*
+/src/__pycache__/
+/outputs
+/.venv

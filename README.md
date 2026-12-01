@@ -1,31 +1,20 @@
 # CurbDetect
 
-## Requirements
+CurbDetect prepares metric curb-height labels from KITTI-360 LiDAR and RGB imagery. The eventual learning task is **RGB image + known curb location → signed curb height (cm)**. LiDAR, poses and calibration are used for label generation, not as intended model inputs. Model training is a subsequent stage.
 
-- **Python 3.12+** (required by `numpy==2.5.4` and `scipy==1.18.1`)
+## Requirements and installation
 
-### Installation
-
-From the project root (`CurbDetect/`), install the required dependencies in your Python 3.12+ environment:
+Use Python 3.12+ (as required by the pinned NumPy and SciPy versions in the supplied project requirements). From the repository root:
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## Dataset Setup (KITTI-360)
+## Dataset setup (KITTI-360)
 
-This project uses the **KITTI-360** dataset.
-
-1. Register and log in on the [KITTI-360 Download Page](https://www.cvlibs.net/datasets/kitti-360/download.php).
-2. Create a `KITTI-360` directory inside `CurbDetect/` and download/extract the following items into it:
-   - **Calibrations** (`calibration/`)
-   - **Perspective Images / 2D Raw** (`data_2d_raw/`, via `download_2d_perspective.sh`)
-   - **2D Semantic Labels** (`data_2d_semantics/`)
-   - **3D Bounding Boxes** (`data_3d_bboxes/`)
-   - **3D Semantics** (`data_3d_semantics/`) — labeled on the website as **"Accumulated Point Clouds for Train & Val (12G)"**
-   - **Vehicle Poses** (`data_poses/`)
-
-### Expected Directory Structure
+Register on the [KITTI-360 download page](https://www.cvlibs.net/datasets/kitti-360/download.php). Extract calibration, perspective images (2D raw), 2D semantic labels, 3D bounding boxes, 3D semantics (Accumulated Point Clouds for Train & Val), and vehicle poses into `KITTI-360/`. The slice pipeline primarily uses calibration, images, accumulated labelled point clouds and poses.
 
 ```text
 CurbDetect/
@@ -35,126 +24,115 @@ CurbDetect/
 │   ├── data_2d_semantics/
 │   ├── data_3d_bboxes/
 │   ├── data_3d_semantics/
-│   ├── data_poses/
-│   ├── download_2d_perspective/
-│   ├── download_2d_perspective.sh
-│   └── download_3d_velodyne.sh
+│   └── data_poses/
 ├── src/
+├── outputs/
 ├── README.md
 └── requirements.txt
 ```
 
-## Curb slices: compute, check, and view
+Add `outputs/` and local dataset files to `.gitignore`. Keep a separate backup of annotation JSON files.
 
-The notebook `heights_per_slice.ipynb` is the exploratory version of the pipeline and is unchanged.
-The scripts below run the same steps outside the notebook, save the results per frame, and let you
-inspect them in an interactive 3D viewer.
+## Quick start
 
-### Install
-
-On top of the existing dependencies (`numpy`, `scipy`, `matplotlib`, `pillow`, `plyfile`):
-
-```
-pip install viser plotly
-```
-
-### Run everything (from `src/`)
+Run commands from `CurbDetect/src/`. The following example uses balanced refinement, a 0.5 m total along-curb slice and a 5–25 m camera-depth range. These are example experiment settings, not accuracy guarantees.
 
 ```bash
-# 1. Compute curb slices for some frames -> one .npz per frame in ../outputs/slices/
-python compute_slices.py --frames 250 325
-python compute_slices.py --range 200 400 25          # frames 200, 225, ..., 375
-
-# 2. (optional) sanity-check the pipeline on those frames -> ../outputs/checks/
-python check_pipeline.py --frames 250 325
-
-# 3. Open the viewer, then go to http://localhost:8080
-python curb_viewer.py ../outputs/slices               # all frames in the folder (Frame dropdown)
-python curb_viewer.py ../outputs/slices/<file>.npz    # a single frame
+python compute_slices.py --range 200 400 25 --n 15 --seed 0 --slice-half-width 0.25 --min-depth 5 --max-depth 25 --refine-curb --out ../outputs/pre_spacing_restored
+python curb_viewer.py ../outputs/pre_spacing_restored
 ```
 
-Default paths assume this layout (all overridable with `--root` / `--out`):
+`--range START STOP STEP` excludes STOP; alternatively use `--frames 250 325`. Open the URL printed by the viewer. For a single frame, pass its NPZ file instead of the directory.
 
-```
-CurbDetect/
-├── KITTI-360/            # dataset (calibration/, data_poses/, data_3d_semantics/, data_2d_raw/)
-├── outputs/
-│   ├── slices/           # compute_slices.py output: <seq>_cam<id>_frame<NNNNNN>_slices.npz
-│   └── checks/           # check_pipeline.py output: .npz + check_frame<N>.png overlays
-└── src/                  # run the scripts from here
+Optional diagnostic run:
+
+```bash
+python check_pipeline.py --frames 250 --n 15 --seed 0 --slice-half-width 0.25 --min-depth 5 --max-depth 25 --refine-curb --out ../outputs/checks
 ```
 
-Add `outputs/` to `.gitignore`.
+Inspect the diagnostic PNGs and `*_candidates.json` reports to understand failed candidates. Use new output folders for different configurations. Omit `--refine-curb` for a geometry-only vertical baseline.
 
-Useful `compute_slices.py` options: `--n` (number of depth bands, 10), `--candidates` (boundary
-candidates tried per band, 5), `--seed` (0; `-1` = random every run, like the notebook),
-`--seq`, `--split`, `--cam`, `--road-id 7`, `--sidewalk-id 8`, `--context-max 40000`
-(LiDAR context points stored for the viewer).
+## Important options
 
-### What the pipeline does (per frame)
+| Option | Default / example | Purpose |
+|---|---|---|
+| `--frames` / `--range` | required, mutually exclusive | Frames to process |
+| `--n` | 15 in the local compute script shown; pass explicitly | Maximum accepted slices per frame (one per target band) |
+| `--candidates` | 12 refined; 5 geometry-only | Maximum proposals per band, not guaranteed accepted count |
+| `--seed` | 0 | Reproducible sampling; -1 selects random runs via CLI |
+| `--slice-half-width` | 0.5 m | Along-curb half thickness; 0.25 gives 0.5 m total |
+| `--min-depth`, `--max-depth` | unrestricted | Inclusive forward camera-Z limits for candidate seeds and final fitted centres |
+| `--refine-curb` | off | Interior surface fit + balanced geometry/RGB acceptance, optional height correction |
+| `--band-halfwidth` | 2 m | Half-width of camera-depth support band |
+| `--window-width` | 6 m | Full XY context window for local orientation/fitting |
+| `--root` | ../KITTI-360 | Dataset root |
+| `--seq`, `--split`, `--cam` | 2013_05_28_drive_0000_sync, train, 0 | Dataset selection |
+| `--road-id`, `--sidewalk-id` | 7, 8 | Semantic labels |
+| `--context-max` | 40000 | Saved viewer context point limit |
+| `--out` | ../outputs/slices for compute | Output directory |
 
-1. Load the static point cloud chunk(s), pose, calibration and image; project the points into the
-   camera and keep the visible ones (z-buffer).
-2. Pick `n` target camera depths between the 10th and 90th percentile of visible road/sidewalk
-   depths. Each depth band keeps points within ±2 m of its target.
-3. In each band, find road/sidewalk boundary candidates and fit the first one that works with
-   `analyze_boundary.boundary_estimator` (quadratic road + linear ramp + linear sidewalk).
-4. For each fit, record which curb it is on (`left`/`right`) and which LiDAR points it used.
-5. Save the fits, their points, the camera, and a LiDAR context sample to one `.npz` per frame.
+The compute/check CLI fixes the transition width to zero (vertical) and across-curb half-width to 3 m. Do not pass the removed `--max-ramp-width`, `--across-half-width`, `--no-vertical-step` or `--validation-mode` options. Balanced is the only refinement policy. Low-level Python width parameters remain for compatibility/experiments; the CLI configuration is authoritative for the normal workflow. Use `--help` to verify local entry-point defaults.
 
-### `slice_pipeline.py`: use the pipeline from your own code
+## Per-frame pipeline
+
+1. Load accumulated semantic LiDAR, camera pose/calibration and RGB path. Project and apply an approximate visibility filter.
+2. Select `n` evenly spaced target depths between the 10th and 90th percentiles of eligible visible road/sidewalk points. Search independent overlapping depth bands (default ±2 m).
+3. Propose road points near sidewalk points (0.3 m horizontal radius). Balanced refinement alternates proposals by camera side with within-side spacing `max(0.25, 2 × slice_half_width)` metres. Geometry-only uses legacy random proposals with 5 m spacing.
+4. Around each seed, estimate curb orientation by PCA, extract a curb-aligned strip, bin across-curb observations and fit a vertical offset between quadratic road and linear sidewalk surfaces.
+5. With refinement, robustly refit interior road/sidewalk lines, check support and step evidence, project the top edge into RGB, validate gradient evidence and optionally adjust the top elevation. Recheck geometry after correction.
+6. Check actual fitted camera depth. Keep the first passing candidate in each band. There is **no frame-wide spacing, exclusive depth interval, or accepted-side quota** after the rollback. Clustering and repeated physical locations are possible.
+7. Save successful slices, supporting points, geometry and metadata to NPZ; candidate reports record attempted proposals and rejection reasons.
+
+Height is the signed difference of sidewalk and road elevations at the same fitted boundary station: `height_cm = 100 * (z_sidewalk(c) - z_road(c))`. The road reference is local, not the lowest elevation in the scene. RGB is a supporting check, not an independent metric measurement. Balanced accepts supported low/flat boundaries as well as resolved raised curbs; an unverified candidate is not a zero-height label.
+
+## Python interface
 
 ```python
 import slice_pipeline as sp
-
-fr = sp.load_frame(root, seq=sp.DEFAULT_SEQ, split="train", cam_id=0, frame=325)
-results = sp.run_slices(fr, n=10, candidate_num=5, seed=0)
-path = sp.save_frame(fr, results, "../outputs/slices")
+fr = sp.load_frame(root, seq=sp.DEFAULT_SEQ, split='train', cam_id=0, frame=325)
+results = sp.run_slices(fr, n=15, candidate_num=None, seed=0,
+                        slice_half_width_m=0.25, max_ramp_width_m=0.0,
+                        min_depth_m=5, max_depth_m=25, refine_curb=True)
+path = sp.save_frame(fr, results, '../outputs/slices')
+sp.save_candidate_report(fr, results, '../outputs/slices')
 ```
 
-| Function | Returns |
-|---|---|
-| `load_frame(root, seq, split, cam_id, frame)` | `fr` dict: `cloud` (xyz, semantic, …), visible points `u, v, z, idx` (`idx` = indices into `cloud`), `cam_to_world`, `proj_matrix`, `W`, `H`, `img_path`, `frame`, `seq`, `cam_id` |
-| `run_slices(fr, road_id=7, sidewalk_id=8, n=10, candidate_num=5, seed=0, band_halfwidth=2.0)` | list with one dict per depth band: `depth`, `height_cm`, `sidewalk_slope`, `fit` (`c`, `width`, `beta`, `mse`), `result` (full estimator output, or `None` if the band failed), `anchor`, `side`, `cloud_idx` (indices into `fr["cloud"]` of the points used), `band` (mask over visible points) |
-| `save_frame(fr, results, out_dir, ...)` | path of the written `.npz` |
-| `visible_mask(u, v, z, W, H)` | boolean visibility mask (same as the notebook) |
-| `slices_filename(seq, cam_id, frame)` | the standard file name |
+`load_frame` returns the cloud, visible projected `u,v,z,idx`, pose, projection, image dimensions/path and frame identity. Here `z` is camera depth and `idx` indexes the original cloud. `run_slices` returns per-band records including `depth`/`target_depth`, `camera_depth_m`, `camera_side`, `height_cm`, `fit`, `result`, `anchor`, `side`, `cloud_idx`, `band`, `fit_config`, `candidate_attempts` and `candidate_sampling`. Failed bands have `result=None` and NaN height; no eligible ground returns an empty list. `seed=None` means random sampling; integer seeds are offset by the one-based band index.
 
-`seed=None` reproduces the notebook exactly (random candidates every run); an integer makes runs
-reproducible (band *i* uses `seed + i`).
-
-### Reading the `.npz`
+## Saved results and viewer
 
 ```python
 import results_io
-meta, slices = results_io.load_frame_results("../outputs/slices/<file>.npz")
-s = slices[0]
-s["step_cm"], s["side"], s["fit"]["beta"]   # height, curb side, [b, m_r, h, m_s, q]
-s["xyz"], s["s"], s["z"], s["lab"]          # the LiDAR points the fit used (world xyz, across-curb s, z, label)
-s["curve_xyz"]                              # fitted profile sampled in world XYZ
+meta, slices = results_io.load_frame_results('../outputs/slices/<file>.npz')
+if slices:
+    s = slices[0]
+    print(s['step_cm'], s['depth'], s['target_depth'], s['camera_side'])
+    print(s['fit']['beta'])  # [b, road slope, h, sidewalk slope, road curvature]
+    xyz, across, elevation, labels = s['xyz'], s['s'], s['z'], s['lab']
 ```
 
-Only successful slices are stored; `meta["all_depths"]` / `meta["all_heights_cm"]` keep every band
-(failed = NaN). Units are metres, except keys ending in `_cm`. The full key list is in the
-`results_io.py` docstring and in the PR description.
+`*_slices.npz` stores accepted slices; `all_depths` / `all_heights_cm` preserve band results. `*_candidates.json` reports attempts, stages, decisions, effective configuration and reasons, including unsuccessful candidates. `depth` is actual fitted depth when saved or reconstructable; `depth_source` indicates fallback to target depth in older files. `side` is the historical projected road-to-sidewalk direction; `camera_side` is the actual camera-side classification. World XYZ and cross-section coordinates are in metres; keys ending `_cm` use centimetres. `refinement` stores support and RGB diagnostics where available.
 
-### Viewer controls
+Viewer: use Frame dropdown, left/right arrows (focus the viewer), click a ribbon/orb, or shift-click a LiDAR point. Photo, cross-section, height/depth and RGB evidence panels show the selected fit. The fitted ribbon uses the saved along-curb extent; raw road points and retained fit-support points are distinct. Enable LiDAR context for surrounding points. Resize the side panel or use `--panel-width`. Ports: `--port` for Viser, `--key-port` for keyboard controls; the updated viewer automatically allocates the latter if unspecified. If using a remote machine, forward the actual ports. Use the printed URL.
 
-| | |
-|---|---|
-| **← / →** | previous / next slice (click the 3D view first so the page has focus) |
-| **Frame** dropdown | switch frame (when you open a folder or several files) |
-| **Curb side** | show both curbs, or only left / right slices |
-| click an orb or ribbon | select that slice |
-| **shift + click** | pick any LiDAR point in 3D → green ball in 3D, green cross in the photo, height above road in the panel |
-| mouse, WASD, ↑/↓, Q/E | move the 3D camera |
-| **Focus on selected slice** / **View from camera** | camera shortcuts |
+## Manual height references
 
-Panels: **Photo** (camera image with all slices; selected slice in magenta, its points coloured
-road blue / sidewalk red; plus a zoom on it), **Cross-section** (raw points, bin medians, fitted
-profile, ramp region), **Heights by depth**, **3D display** (colour mode, vertical exaggeration,
-point size, layers), **Curb ribbons** (length, margin, or "length = data extent").
+Install `annotate_heights.py`, `manual_reference.py` and `manual_reference_ui.html` together in `src/`.
 
-The side panel is docked on the right; drag its edge to resize it (`--panel-width` sets the start
-width). Other options: `--port 8080`; arrow keys use a second local port, `--key-port`
-(default port + 1). If you run the viewer on a remote machine, forward both ports.
+```bash
+python annotate_heights.py ../outputs/pre_spacing_restored --annotations ../outputs/manual_pre_spacing.json --shuffle-seed 0
+```
+
+The browser shows raw cross-sections without fitted curves or predicted heights. Click the road reference at the chosen curb station, then the sidewalk reference on the same vertical guide. Keep, Uncertain or Reject saves the decision and advances. Run the same command to resume. Use separate annotation files for changed candidate sets or repeat reviewers.
+
+```bash
+python manual_reference.py evaluate ../outputs/pre_spacing_restored --annotations ../outputs/manual_pre_spacing.json --out ../outputs/manual_eval
+```
+
+Exports: `summary.txt`, `metrics.json`, `comparisons.csv`, `kept_labels.csv`. Manual references are not independently surveyed ground truth. Keep clear samples even when their automatic estimates disagree; reject wrong boundaries or unusable evidence rather than pruning by error. Reserve physical curb/street groups for test evaluation before tuning thresholds. Keep all views of each physical group in the same split.
+
+## Further documentation
+
+See the accompanying CurbDetect Pipeline Guide for algorithm details, inputs/outputs and label-quality interpretation. The exploratory notebook `heights_per_slice.ipynb` is not the authoritative implementation of the updated scripts.
+
+Documentation baseline: candidate-spacing rollback source plus the preceding balanced helper archive and manual-reference instructions. Local edits and actual KITTI runs were not independently verified for this documentation update.
