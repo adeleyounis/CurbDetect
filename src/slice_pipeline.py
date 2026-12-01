@@ -12,30 +12,20 @@ the curb side and the indices of the LiDAR points used by the fit.
 The compute/check commands fit a vertical step, with fixed across-curb support.
 The along-curb slice half-width controls how much neighbouring curb is pooled.
 Low-level Python width options remain available for existing experiments.
-"""
-from pathlib import Path
-from collections import Counter
-import json
-import time
 
+run_slices (below) is the orchestration: settings -> bands -> measure each -> one record per band. The stages
+it calls live in slice_computation/, one module per stage (see slice_computation/__init__.py); the names that
+used to be defined here are re-exported at the bottom so compute_slices.py, check_pipeline.py and notebooks
+keep working.
+"""
 import numpy as np
 
 import analyze_boundary
 import curb_rgb_edges
-import results_io
-# moved to slice_computation/points.py; re-exported so existing callers (sp.load_frame, sp.ROAD_ID, ...) still work
-from slice_computation.points import (DEFAULT_SEQ, DEFAULT_SPLIT, ROAD_ID, SIDEWALK_ID, load_frame,  # noqa: F401
-                                      visible_mask)  # noqa: F401
-from slice_computation.points import camera_side as _camera_side  # noqa: F401
 from slice_computation import measure, positions
-from slice_computation.measure import supported_rgb_evidence as _supported_rgb_evidence  # noqa: F401
-from slice_computation.positions import depth_in_range as _depth_in_range  # noqa: F401
-
-# defaults live in slice_computation/points.py (DEFAULT_SEQ, ROAD_ID, ...) and slice_computation/config.py
-from slice_computation.config import (BALANCED_ACCEPTANCE_POLICY, DEFAULT_ACROSS_HALF_WIDTH_M,  # noqa: F401
-                                      _PIPELINE_ONLY_OPTIONS, _require_balanced, _validate_fitting_kwargs,  # noqa: F401
-                                      acceptance_policy, add_fitting_arguments, candidate_budget,  # noqa: F401
-                                      fitting_kwargs)  # noqa: F401
+from slice_computation.config import (DEFAULT_ACROSS_HALF_WIDTH_M, _PIPELINE_ONLY_OPTIONS, _validate_fitting_kwargs,
+                                      acceptance_policy, candidate_budget)
+from slice_computation.points import ROAD_ID, SIDEWALK_ID
 
 
 def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num=None, seed=0,
@@ -138,71 +128,13 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
     return out
 
 
-def slices_filename(seq, cam_id, frame):
-    return f"{seq}_cam{cam_id}_frame{frame:06d}_slices.npz"
-
-
-def save_candidate_report(fr, results, out_dir, error=None, fit_config=None):
-    """Write accepted and unresolved/rejected evidence, including frames with no fits.
-
-    This report preserves signed height estimates for review. An unverified
-    candidate is not a negative training label and does not prove physical absence.
-    """
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    config = results[0].get("fit_config", fit_config or {}) if results else (fit_config or {})
-    bands = []
-    for index, row in enumerate(results, start=1):
-        bands.append(dict(band_index=index, depth_m=float(row["depth"]),
-                          target_depth_m=float(row.get("target_depth", row["depth"])),
-                          fitted_camera_depth_m=row.get("camera_depth_m"),
-                          camera_side=row.get("camera_side"),
-                          accepted=row["result"] is not None,
-                          height_cm=float(row["height_cm"]) if np.isfinite(row["height_cm"]) else None,
-                          sampling=row.get("candidate_sampling", {}),
-                          attempts=row.get("candidate_attempts", [])))
-    attempts = [attempt for band in bands for attempt in band["attempts"]]
-    report = dict(
-        format_version=1, frame=int(fr["frame"]), seq=str(fr["seq"]), cam_id=int(fr["cam_id"]),
-        image_path=str(fr.get("img_path", "")), fit_config=config,
-        acceptance_policy=acceptance_policy(config),
-        accepted_bands=sum(band["accepted"] for band in bands), n_bands=len(bands),
-        attempted_candidates=len(attempts),
-        decisions=dict(Counter(attempt["decision"] for attempt in attempts)),
-        accepted_tiers=dict(Counter(attempt.get("evidence_tier", "geometry_only") for attempt in attempts
-                                    if attempt["decision"] == "accepted")),
-        rejection_reasons=dict(Counter(attempt["reason"] for attempt in attempts
-                                       if attempt["decision"] in ("rejected", "unverified"))),
-        selection_exclusion_reasons=dict(Counter(attempt["reason"] for attempt in attempts
-                                                 if attempt["decision"] == "not_selected")),
-        error=None if error is None else str(error), bands=bands,
-    )
-    path = out_dir / slices_filename(fr["seq"], fr["cam_id"], fr["frame"]).replace("_slices.npz", "_candidates.json")
-    path.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n")
-    return path
-
-
-def retire_stale_frame_output(out_dir, seq, cam_id, frame):
-    """Preserve an old result without letting a folder viewer treat it as a new fit."""
-    return retire_stale_output(Path(out_dir) / slices_filename(seq, cam_id, frame))
-
-
-def retire_stale_output(path):
-    """Move a superseded artifact aside without overwriting a previous backup."""
-    path = Path(path)
-    if not path.is_file():
-        return None
-    retired = path.with_name(f"{path.name}.stale.{time.time_ns()}")
-    path.rename(retired)
-    return retired
-
-
-def save_frame(fr, results, out_dir, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, **kwargs):
-    """Write the frame's slices to <out_dir>/<seq>_cam<id>_frame<NNNNNN>_slices.npz."""
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / slices_filename(fr["seq"], fr["cam_id"], fr["frame"])
-    return results_io.save_frame_results(
-        path, results, fr["cloud"], fr["idx"], fr["cam_to_world"], fr["proj_matrix"], fr["img_path"],
-        frame=fr["frame"], seq=fr["seq"], cam_id=fr["cam_id"],
-        road_id=road_id, sidewalk_id=sidewalk_id, **kwargs)
+# ----------------------------------------------------------------------------- re-exports (old names)
+# flake8: noqa: F401
+from slice_computation.config import (BALANCED_ACCEPTANCE_POLICY, _require_balanced,
+                                      add_fitting_arguments, fitting_kwargs)
+from slice_computation.measure import supported_rgb_evidence as _supported_rgb_evidence
+from slice_computation.points import DEFAULT_SEQ, DEFAULT_SPLIT, load_frame, visible_mask
+from slice_computation.points import camera_side as _camera_side
+from slice_computation.positions import depth_in_range as _depth_in_range
+from slice_computation.slices_io import (retire_stale_frame_output, retire_stale_output, save_candidate_report,
+                                         save_frame, slices_filename)
