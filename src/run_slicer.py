@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 import data_loader
-from slice_computation import measure, points, positions, slices_io
+from slice_computation import measure, points, positions, quality, slices_io
 
 
 def slice_frame(pts, car_path=None, method="spaced", spacing=2.0, n=10, candidates=5, seed=0, along_length=None,
@@ -87,8 +87,10 @@ def main(argv=None):
         out_file = slices_io.save(a.out / slices_io.file_name(a.seq, a.cam, frame), pts, records, settings, len(sites))
         sides = [r["side"] for r in records]
         steps = np.array([r["step_cm"] for r in records])
+        n_flagged = sum(bool(quality.flags(r)) for r in records)
         print(f"  frame {frame}: {len(records)}/{len(sites)} slices · left {sides.count('left')} / right "
-              f"{sides.count('right')} · step {steps.min():.1f}–{steps.max():.1f} cm")
+              f"{sides.count('right')} · step {steps.min():.1f}–{steps.max():.1f} cm · {n_flagged} flagged")
+
         written.append(out_file)
     if written:
         print(f"\nview with:\n  python curb_viewer.py {a.out}")

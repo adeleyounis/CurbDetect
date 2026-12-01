@@ -11,6 +11,7 @@ All functions take a viewer_data.Frame and a slice index; none of them touch the
 import matplotlib
 import numpy as np
 import plotly.graph_objects as go
+from slice_computation import quality
 
 # ----------------------------------------------------------------------------- colours
 ROAD_RGB = np.array([70, 110, 200])          # road points
@@ -191,4 +192,6 @@ def readout(fr, k):
         f"| sidewalk slope | {s['sidewalk_slope'] * 100:.1f} % |\n"
         f"| fit RMSE (bins) | {s['fit_rmse_cm']:.2f} cm |\n"
         f"| points (road / sidewalk) | {n_road} / {len(s['lab']) - n_road} |\n"
+        f"| points (road / sidewalk) | {n_road} / {len(s['lab']) - n_road} |\n"
+        f"| quality flags | {', '.join(quality.flags(s)) or 'none'} |\n"
     )
