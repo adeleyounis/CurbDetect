@@ -7,10 +7,10 @@ Interactive viewer for one frame's curb slices (the .npz written by results_io.s
     -> open http://localhost:8080   (with several files, pick one in the "Frame" dropdown)
 
 Controls (click the 3D view first so the page has focus; press ? in the viewer for this list)
-  ← / →                    previous / next slice
+  ← / →                    previous / next slice on this curb, nearest to farthest (wraps around)
   shift + ← / →, [ / ]     previous / next frame (the view follows the car, or stays fixed if locked)
   L                        lock / unlock the camera between frames
-  Tab                      curb side: Both -> Left -> Right
+  Tab                      jump to the other curb (same distance from the camera)
   F / C / Home             focus selected slice / view from camera / re-centre on this frame
   Esc                      clear the picked point (or close the help window)
   click an orb or ribbon   select that slice
@@ -58,6 +58,7 @@ SIDE_RGB = np.array([215, 90, 80])
 SIDE_COLOR = {"left": (0, 160, 255), "right": (255, 120, 0), "unknown": (160, 160, 160)}
 SELECTED = (235, 0, 210)      # magenta
 PICK = (60, 255, 60)          # picked point
+SIDE_ORDER = ("left", "right", "unknown")   # curb order in the slice list; Tab walks through the non-empty ones
 STEP_COLOR = (230, 30, 30)    # the step: road fit -> sidewalk fit at the curb centre (red)
 
 HEIGHT_RANGE = (-0.03, 0.22)  # m, colour scale for "height above road"
@@ -176,6 +177,15 @@ class Frame:
             s["uv_anchor"] = self.to_uv(s["anchor_3d"][None])[0]
             self._build_step_marker(s)
             self._build_ribbon(s)
+
+        # Stepping order: the slices of each curb, nearest to the camera first (fitted depth; ties by index).
+        # `sequence` is the same order for all curbs together: left, then right, then unknown.
+        def depth_key(k):
+            d = self.slices[k].get("depth", np.nan)
+            return (d if np.isfinite(d) else np.inf, k)
+        self.order = {side: sorted((k for k, s in enumerate(self.slices) if s["side"] == side), key=depth_key)
+                      for side in SIDE_ORDER}
+        self.sequence = [k for side in SIDE_ORDER for k in self.order[side]]
 
     # --- geometry helpers
     def local(self, xyz):
@@ -643,10 +653,10 @@ KEY_JS = (
 KEY_HELP = """
 | Key | Action |
 |---|---|
-| **← / →** | previous / next slice |
+| **← / →** | previous / next slice on this curb, nearest to farthest (loops at the ends) |
 | **Shift + ← / →**, **[ / ]** | previous / next frame |
 | **L** | lock / unlock the camera between frames (off = follow the car) |
-| **Tab** | curb side: Both → Left → Right |
+| **Tab** | other curb, at the most similar distance |
 | **F** | focus on the selected slice |
 | **C** | view from the car's camera |
 | **Home** | re-centre the view on this frame |
@@ -718,7 +728,7 @@ class CurbViewer:
             self._build_gui()
             self._build_scene()
             self._register_scene_callbacks()
-            self.select(self.visible()[0])
+            self.select(self._first_slice())
         except BaseException:
             self.close()
             raise
@@ -757,9 +767,7 @@ class CurbViewer:
                                       mode=RIBBON_MODES[self.rib_mode.value])
             self._build_scene()
             self._set_photo_box(False)         # new photo: show it whole (select() zooms if auto-zoom is on)
-            self._switching = True             # ignore the dropdown's on_update while we refill it
-            self.slice_dd.options = [self.fr.describe(k) for k in range(self.fr.K)]
-            self._switching = False
+            self._fill_slice_dropdown()
             self.header.content = self._header()
             if hasattr(self, "frame_dd") and self.frame_dd.value != self.frame_dd.options[i]:
                 self.frame_dd.value = self.frame_dd.options[i]
@@ -790,7 +798,7 @@ class CurbViewer:
         """
         vis = self.visible()
         if prev is None:
-            return vis[0]
+            return self._first_slice()
         if locked:
             d = [np.linalg.norm(self.fr.slices[k]["anchor_3d"][:2] - prev["anchor_3d"][:2]) for k in vis]
             return vis[int(np.argmin(d))]
@@ -802,9 +810,51 @@ class CurbViewer:
         if len(self.paths) > 1:
             self.switch_frame((self.frame_i + d) % len(self.paths))
 
-    def cycle_side(self):
-        opts = self.side_filter.options
-        self.side_filter.value = opts[(opts.index(self.side_filter.value) + 1) % len(opts)]
+    # ---------------- slice order: one curb at a time, nearest to farthest
+    def _first_slice(self):
+        """The nearest slice on the first curb (left, then right) that has any."""
+        vis = set(self.visible())
+        return next((k for k in self.fr.sequence if k in vis), 0)
+
+    def _fill_slice_dropdown(self):
+        """Dropdown entries in stepping order: left curb nearest-first, then right curb nearest-first."""
+        self._dd = {self.fr.describe(k): k for k in self.fr.sequence}
+        self._switching = True             # ignore the dropdown's on_update while we refill it
+        self.slice_dd.options = list(self._dd)
+        self._switching = False
+
+    def _on_slice_dropdown(self):
+        k = self._dd.get(self.slice_dd.value)
+        if self._switching or k is None or k == self.sel:
+            return
+        if k not in self.visible():        # picked a slice the curb-side filter hides: show both curbs
+            self.side_filter.value = "Both"
+        self.select(k)
+
+    def step(self, d):
+        """← / →: the previous / next slice on the same curb, by fitted distance from the camera.
+        Loops: → on the farthest goes to the nearest, ← on the nearest to the farthest."""
+        vis = set(self.visible())
+        seq = [k for k in self.fr.order[self.fr.slices[self.sel]["side"]] if k in vis]
+        if self.sel in seq:
+            self.select(seq[(seq.index(self.sel) + d) % len(seq)])
+        elif seq:
+            self.select(seq[0])
+
+    def other_side(self):
+        """Tab: the slice on the other curb at the most similar distance. Cycles through the curbs that
+        have slices (left -> right -> left); does nothing, and says so, if there is no other curb."""
+        fr, here = self.fr, self.fr.slices[self.sel]
+        sides = [side for side in SIDE_ORDER if fr.order[side]]
+        others = [side for side in sides[sides.index(here["side"]) + 1:] + sides[:sides.index(here["side"])]]
+        if not others:
+            self.side_note.content = f"*No slices on another curb in this frame (all {here['side']}).*"
+            return
+        depth = lambda k: fr.slices[k]["depth"]
+        target = min(fr.order[others[0]], key=lambda k: (abs(depth(k) - depth(self.sel)), k))
+        if self.side_filter.value != "Both":
+            self.side_filter.value = "Both"   # otherwise the other curb would stay hidden
+        self.select(target)
 
     def toggle_help(self, force_close=False):
         if self.help_modal is not None and not self.help_modal.closed:
@@ -827,7 +877,7 @@ class CurbViewer:
         elif action in ("frame_prev", "frame_next"):
             self.step_frame(-1 if action == "frame_prev" else 1)
         elif action == "side":
-            self.cycle_side()
+            self.other_side()
         elif action == "focus":
             for c in clients:
                 self._focus(c)
@@ -865,15 +915,18 @@ class CurbViewer:
 
         with g.add_folder("Slice"):
             self.side_filter = g.add_dropdown("Curb side", ["Both", "Left", "Right"])
-            self.slice_dd = g.add_dropdown("Slice", [fr.describe(k) for k in range(fr.K)],
-                                           hint="slice · side · height · actual camera depth (target-only fallback is labelled)")
+            self._dd = {fr.describe(k): k for k in fr.sequence}
+            self.slice_dd = g.add_dropdown("Slice", list(self._dd),
+                                           hint="left curb then right curb, each nearest first: slice · side · height · "
+                                                "actual camera depth (target-only fallback is labelled)")
             g.add_html(
                 '<div style="font-size:12px;opacity:.7;padding:2px 0 4px">'
-                '<b>← / →</b> slice · <b>shift+← / →</b> frame · <b>Tab</b> curb side · <b>L</b> lock camera · '
+                '<b>← / →</b> slice on this curb · <b>Tab</b> other curb · <b>shift+← / →</b> frame · <b>L</b> lock camera · '
                 '<b>?</b> all shortcuts (click the 3D view first)</div>'
                 f'<img src="/__curb_keys_{self.key_port}.png" style="display:none" '
                 f'onerror="{KEY_JS.format(port=self.key_port)}">'
             )
+            self.side_note = g.add_markdown("")
             self.info = g.add_markdown("")
             self.pick_info = g.add_markdown("")
 
@@ -918,10 +971,8 @@ class CurbViewer:
             self.rib_margin = g.add_slider("Road/sidewalk margin (cm)", 0, 150, 5, RIBBON_MARGIN * 100,
                                            hint="How much flat road and sidewalk to show each side of the ramp")
 
-        self.side_filter.on_update(lambda _: self.select(self.sel if self.sel in self.visible() else self.visible()[0]))
-        self.slice_dd.on_update(lambda _: not self._switching
-                                and (k := self.slice_dd.options.index(self.slice_dd.value)) != self.sel
-                                and self.select(k))
+        self.side_filter.on_update(lambda _: self.select(self.sel if self.sel in self.visible() else self._first_slice()))
+        self.slice_dd.on_update(lambda _: self._on_slice_dropdown())
         self.exag_slider.on_update(lambda _: self._set_exag(self.exag_slider.value))
         self.color_mode.on_update(lambda _: self._recolor())
         self.pt_size.on_update(lambda _: self._refresh_scene())
@@ -1117,11 +1168,6 @@ class CurbViewer:
             self._render_photo()
 
     # ---------------- selection
-    def step(self, d):
-        ks = self.visible()
-        i = ks.index(self.sel) if self.sel in ks else 0
-        self.select(ks[(i + d) % len(ks)])
-
     def select(self, k):
         with self.lock:
             k = int(k)
@@ -1130,6 +1176,7 @@ class CurbViewer:
             if self.slice_dd.value != fr.describe(k):
                 self.slice_dd.value = fr.describe(k)  # on_update sees k == self.sel and does nothing
             self.info.content = readout(fr, k)
+            self.side_note.content = ""
             if self.photo_autozoom.value:
                 self._set_photo_box(True)
             self._render_photo()
