@@ -31,7 +31,9 @@ Coordinates: the 3D scene is world XYZ shifted by a local origin (the slices' me
 "Vertical exaggeration" only scales the 3D view; numbers in the panels are always true values.
 """
 import argparse
+import base64
 import errno
+import io
 import json
 import re
 import threading
@@ -44,7 +46,7 @@ import numpy as np
 import plotly.graph_objects as go
 import viser
 import viser.transforms as vtf
-from PIL import Image, ImageDraw
+from PIL import Image
 from scipy.spatial import cKDTree
 
 import analyze_boundary
@@ -56,7 +58,7 @@ SIDE_RGB = np.array([215, 90, 80])
 SIDE_COLOR = {"left": (0, 160, 255), "right": (255, 120, 0), "unknown": (160, 160, 160)}
 SELECTED = (235, 0, 210)      # magenta
 PICK = (60, 255, 60)          # picked point
-OUTLINE = (0, 0, 0)
+STEP_COLOR = (230, 30, 30)    # the step: road fit -> sidewalk fit at the curb centre (red)
 
 HEIGHT_RANGE = (-0.03, 0.22)  # m, colour scale for "height above road"
 HEIGHT_CMAP = matplotlib.colormaps["viridis"]
@@ -151,6 +153,7 @@ class Frame:
             print(f"WARNING: image not found at {img_path}; using a blank image")
             self.img = np.full((376, 1408, 3), 40, np.uint8)
         self.H, self.W = self.img.shape[:2]
+        self._img_b64 = {}
 
         anchors = np.array([s["anchor_3d"] for s in self.slices])
         self.center = np.r_[anchors[:, :2].mean(0), np.median(anchors[:, 2])]  # middle of this frame's slices
@@ -171,6 +174,7 @@ class Frame:
             s["uv_pts"] = self.to_uv(s["xyz"])
             s["uv_curve"] = self.to_uv(s["curve_xyz"])
             s["uv_anchor"] = self.to_uv(s["anchor_3d"][None])[0]
+            self._build_step_marker(s)
             self._build_ribbon(s)
 
     # --- geometry helpers
@@ -221,6 +225,15 @@ class Frame:
         for s in self.slices:
             self._build_ribbon(s)
 
+    def _build_step_marker(self, s):
+        """The step as a vertical segment at the curb centre c: from the road fit (b) up to the sidewalk
+        fit (b + h). Its length is the reported height. beta = [b, road slope, h, sidewalk slope, curvature]."""
+        c, (b, _, h, _, _) = s["fit"]["c"], s["fit"]["beta"]
+        nrm = np.asarray(s["normal"], float)
+        xy = np.asarray(s["mean"], float) + c * nrm
+        s["step_xyz"] = np.array([np.r_[xy, b], np.r_[xy, b + h]])
+        s["uv_step"] = self.to_uv(s["step_xyz"])
+
     def _build_ribbon(self, s, n=40):
         """Fitted profile extruded along the curb.
 
@@ -269,6 +282,15 @@ class Frame:
         s["uv_edges"] = [self.to_uv(e) for e in edges]
         s["curb_zone"] = np.abs(s["s"] - c) <= w / 2 + 0.15
 
+    def image_b64(self, dim=False):
+        """The photo as a JPEG data URI for plotly. dim=True darkens it slightly so overlays stand out."""
+        if dim not in self._img_b64:
+            img = (self.img * 0.85).astype(np.uint8) if dim else self.img
+            buf = io.BytesIO()
+            Image.fromarray(img).save(buf, format="JPEG", quality=92)
+            self._img_b64[dim] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        return self._img_b64[dim]
+
     def describe(self, k):
         s = self.slices[k]
         kind = {"raised_curb": "raised", "boundary_height": "boundary", "unverified": "unverified"}
@@ -304,107 +326,114 @@ def _evidence_tier(fr, s):
     return "unverified"
 
 
-# ----------------------------------------------------------------------------- photo overlay
+# ----------------------------------------------------------------------------- photo
+# The photo is a plotly figure in its own floating panel: scroll = zoom, drag = pan, double-click = reset.
+PHOTO_LAYERS = ("Ribbons", "Profiles", "Curb edges", "Anchors", "Slice points", "RGB support", "Step marker")
+PHOTO_LAYERS_ON = set(PHOTO_LAYERS)          # all on by default
+
+
 def _ok(uv):
     return uv[np.isfinite(uv).all(1)]
 
 
-def _line(d, uv, color, width, outline=True):
-    pts = [tuple(p) for p in _ok(uv)]
-    if len(pts) < 2:
-        return
-    if outline:
-        d.line(pts, fill=OUTLINE, width=width + 1)
-    d.line(pts, fill=color, width=width)
+def rgba(rgb, a):
+    return f"rgba({rgb[0]},{rgb[1]},{rgb[2]},{a})"
 
 
-def _draw_photo_view(fr, sel, visible, base, pick=None, origin=(0, 0), scale=(1, 1)):
-    """Draw in output pixels, so zooming a photo does not magnify its markers."""
-    origin, scale = np.asarray(origin, float), np.asarray(scale, float)
-
-    def to_view(uv):
-        return (np.asarray(uv, float) - origin) * scale
-
-    base = base.convert("RGBA")
-    fill = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fill)
-
-    # translucent ribbons
-    for k in visible:
-        s = fr.slices[k]
-        poly = [tuple(p) for p in _ok(to_view(s["uv_ribbon"]))]
-        if len(poly) >= 3:
-            col = SELECTED if k == sel else SIDE_COLOR[s["side"]]
-            fd.polygon(poly, fill=col + ((65,) if k == sel else (35,)))
-    img = Image.alpha_composite(base, fill).convert("RGB")
-    d = ImageDraw.Draw(img)
-
-    # selected slice: its LiDAR points, coloured by label
-    s = fr.slices[sel]
-    cols = label_colors(s["lab"], fr.road_id)
-    uv = to_view(s["uv_pts"])
-    okm = np.isfinite(uv).all(1)
-    for (x, y), c in zip(uv[okm], cols[okm]):
-        d.point((x, y), fill=tuple(int(v) for v in c))
-
-    # profiles + curb edges (others first, selected on top)
-    for k in [k for k in visible if k != sel] + [sel]:
-        sk = fr.slices[k]
-        col = SELECTED if k == sel else SIDE_COLOR[sk["side"]]
-        wide = 2 if k == sel else 1
-        _line(d, to_view(sk["uv_curve"]), col, wide)
-        for e in sk["uv_edges"]:
-            _line(d, to_view(e), col, wide)
-        a = to_view(sk["uv_anchor"])
-        if np.isfinite(a).all():
-            r = 3 if k == sel else 2
-            d.ellipse([a[0] - r, a[1] - r, a[0] + r, a[1] + r], fill=col, outline=OUTLINE, width=1)
-
-    # Show the actual image samples separately from the across-curb profile.
-    # Extended image support is not a metric top-edge measurement.
-    evidence = s.get("refinement", {}).get("rgb_edge", {})
-    support_uv = np.asarray(evidence.get("image_support_uv", evidence.get("projected_top_uv", [])), float)
-    tier = _evidence_tier(fr, s)
-    if (tier != "unverified" and support_uv.ndim == 2 and support_uv.shape[1] == 2
-            and len(support_uv) >= 2):
-        color = (45, 245, 100) if tier == "raised_curb" else (0, 230, 245)
-        _line(d, to_view(support_uv), color, 1, outline=False)
-
-    if pick is not None:
-        p = to_view(fr.to_uv(pick["xyz"][None])[0])
-        if np.isfinite(p).all():
-            x, y = p
-            for w_, c_ in ((2, OUTLINE), (1, PICK)):
-                d.line([(x - 9, y), (x - 3, y)], fill=c_, width=w_)
-                d.line([(x + 3, y), (x + 9, y)], fill=c_, width=w_)
-                d.line([(x, y - 9), (x, y - 3)], fill=c_, width=w_)
-                d.line([(x, y + 3), (x, y + 9)], fill=c_, width=w_)
-    return np.asarray(img)
+def _lines(uvs, color, width):
+    """Several pixel polylines as one plotly trace (None-separated)."""
+    xs, ys = [], []
+    for uv in uvs:
+        uv = _ok(np.asarray(uv, float))
+        if len(uv) > 1:
+            xs += uv[:, 0].tolist() + [None]
+            ys += uv[:, 1].tolist() + [None]
+    return go.Scatter(x=xs, y=ys, mode="lines", hoverinfo="skip", showlegend=False,
+                      line=dict(color=color, width=width))
 
 
-def render_overlay(fr, sel, visible, pick=None):
-    base = Image.fromarray((fr.img * 0.85).astype(np.uint8)).convert("RGB")
-    full = _draw_photo_view(fr, sel, visible, base, pick)
-
-    # zoom on the selected slice (points + ribbon)
-    s = fr.slices[sel]
+def slice_view_box(fr, k, pad=40):
+    """Pixel window (x0, x1, y0, y1) around slice k's points and ribbon."""
+    s = fr.slices[k]
     pts = np.vstack([_ok(s["uv_pts"]), _ok(s["uv_ribbon"])])
-    zoom = np.zeros((10, 10, 3), np.uint8)
-    if len(pts):
-        lo = np.clip(pts.min(0) - 40, [0, 0], [fr.W, fr.H]).astype(int)
-        hi = np.clip(pts.max(0) + 40, [0, 0], [fr.W, fr.H]).astype(int)
-        w, h = hi - lo
-        if w > 3 * h:  # keep at most 3:1
-            cy, h = (lo[1] + hi[1]) // 2, w // 3
-            lo[1], hi[1] = max(cy - h // 2, 0), min(cy + h // 2, fr.H)
-        w, h = hi - lo
-        if w > 0 and h > 0:
-            crop = base.crop((int(lo[0]), int(lo[1]), int(hi[0]), int(hi[1])))
-            size = (700, max(int(h * 700 / w), 1))
-            crop = crop.resize(size, Image.LANCZOS)
-            zoom = _draw_photo_view(fr, sel, visible, crop, pick, origin=lo,
-                                    scale=(size[0] / w, size[1] / h))
-    return full, zoom
+    if not len(pts):
+        return 0, fr.W, 0, fr.H
+    lo = np.maximum(pts.min(0) - pad, 0)
+    hi = np.minimum(pts.max(0) + pad, [fr.W, fr.H])
+    return lo[0], hi[0], lo[1], hi[1]
+
+
+def photo_figure(fr, sel, visible, layers, view, pick=None):
+    """layers: names from PHOTO_LAYERS to draw (empty = the clean photo).
+    view: (x0, x1, y0, y1, rev) pixel window; bumping rev makes plotly apply it (axis uirevision),
+    so the user's own zoom/pan survives re-renders (e.g. stepping through slices)."""
+    fig = go.Figure(go.Image(source=fr.image_b64(dim=bool(layers)), hoverinfo="skip"))
+    s = fr.slices[sel]
+    order = [k for k in visible if k != sel] + [sel]          # selected drawn last, on top
+    color = lambda k: SELECTED if k == sel else SIDE_COLOR[fr.slices[k]["side"]]
+
+    if "Ribbons" in layers:
+        for k in order:
+            poly = _ok(np.asarray(fr.slices[k]["uv_ribbon"], float))
+            if len(poly) >= 3:
+                fig.add_trace(go.Scatter(x=poly[:, 0], y=poly[:, 1], mode="lines", fill="toself",
+                                         fillcolor=rgba(color(k), 0.25 if k == sel else 0.14),
+                                         line=dict(width=0), hoverinfo="skip", showlegend=False))
+    if "Slice points" in layers:
+        uv = np.asarray(s["uv_pts"], float)
+        ok = np.isfinite(uv).all(1)
+        cols = label_colors(s["lab"][ok], fr.road_id)
+        fig.add_trace(go.Scattergl(x=uv[ok, 0], y=uv[ok, 1], mode="markers", hoverinfo="skip", showlegend=False,
+                                   marker=dict(size=2, color=[hexc(c) for c in cols], opacity=0.8)))
+    for name, width, sel_width in (("Profiles", 1.5, 3), ("Curb edges", 1.5, 3)):
+        if name not in layers:
+            continue
+        get = (lambda k: [fr.slices[k]["uv_curve"]]) if name == "Profiles" else (lambda k: fr.slices[k]["uv_edges"])
+        for side in SIDE_COLOR:
+            ks = [k for k in order if k != sel and fr.slices[k]["side"] == side]
+            if ks:
+                fig.add_trace(_lines([u for k in ks for u in get(k)], hexc(SIDE_COLOR[side]), width))
+        fig.add_trace(_lines(get(sel), hexc(SELECTED), sel_width))
+    if "RGB support" in layers:
+        # the actual image samples, separate from the across-curb profile; not a metric top-edge measurement
+        evidence = s.get("refinement", {}).get("rgb_edge", {})
+        support = np.asarray(evidence.get("image_support_uv", evidence.get("projected_top_uv", [])), float)
+        tier = _evidence_tier(fr, s)
+        if tier != "unverified" and support.ndim == 2 and support.shape[1] == 2 and len(support) >= 2:
+            fig.add_trace(_lines([support], hexc((45, 245, 100) if tier == "raised_curb" else (0, 230, 245)), 2))
+    if "Anchors" in layers:
+        ks = [k for k in order if np.isfinite(fr.slices[k]["uv_anchor"]).all()]
+        a = np.array([fr.slices[k]["uv_anchor"] for k in ks]).reshape(-1, 2)
+        fig.add_trace(go.Scatter(
+            x=a[:, 0], y=a[:, 1], mode="markers", showlegend=False, hoverinfo="text",
+            text=[fr.describe(k) for k in ks],
+            marker=dict(size=[12 if k == sel else 8 for k in ks], line=dict(color="black", width=1),
+                        color=[hexc(color(k)) for k in ks])))
+    if "Step marker" in layers:          # selected slice only; the other slices' heights are in their hover text
+        uv = np.asarray(s["uv_step"], float)
+        if np.isfinite(uv).all():
+            fig.add_trace(_lines([uv], hexc(STEP_COLOR), 3))
+            fig.add_trace(go.Scatter(x=uv[:, 0], y=uv[:, 1], mode="markers", hoverinfo="skip", showlegend=False,
+                                     marker=dict(size=5, color=hexc(STEP_COLOR))))
+            top = uv[np.argmin(uv[:, 1])]                      # the sidewalk end is higher in the photo
+            fig.add_annotation(x=top[0], y=top[1], text=f"step {s['step_cm']:.1f} cm", showarrow=True,
+                               arrowhead=0, arrowcolor=hexc(STEP_COLOR), ax=0, ay=-34,
+                               bgcolor=rgba(STEP_COLOR, 0.9), font=dict(color="white", size=13))
+    if pick is not None:
+        p = fr.to_uv(pick["xyz"][None])[0]
+        if np.isfinite(p).all():
+            fig.add_trace(go.Scatter(x=[p[0]], y=[p[1]], mode="markers", showlegend=False, hoverinfo="skip",
+                                     marker=dict(symbol="cross-thin-open", size=18, color=hexc(PICK),
+                                                 line=dict(width=2, color=hexc(PICK)))))
+
+    x0, x1, y0, y1, rev = view
+    axis = dict(autorange=False, uirevision=f"view{rev}", showgrid=False, zeroline=False,
+                showticklabels=False, constrain="domain")
+    fig.update_xaxes(range=[x0, x1], **axis)
+    fig.update_yaxes(range=[y1, y0], scaleanchor="x", **axis)
+    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), dragmode="pan", plot_bgcolor="#222",
+                      hovermode="closest", showlegend=False)
+    return fig
 
 
 # ----------------------------------------------------------------------------- plots / text
@@ -727,6 +756,7 @@ class CurbViewer:
             self.fr.set_ribbon_params(self.rib_len.value, self.rib_margin.value / 100,
                                       mode=RIBBON_MODES[self.rib_mode.value])
             self._build_scene()
+            self._set_photo_box(False)         # new photo: show it whole (select() zooms if auto-zoom is on)
             self._switching = True             # ignore the dropdown's on_update while we refill it
             self.slice_dd.options = [self.fr.describe(k) for k in range(self.fr.K)]
             self._switching = False
@@ -831,10 +861,7 @@ class CurbViewer:
             # (switch_frame returns early when the index is already current, so setting it from keys is safe)
         self.header = g.add_markdown(self._header())
 
-        with g.add_folder("Photo"):
-            blank = np.zeros((10, 10, 3), np.uint8)
-            self.img_full = g.add_image(blank, label="camera (profile = magenta; RGB support = green/cyan)", format="jpeg", jpeg_quality=88)
-            self.img_zoom = g.add_image(blank, label="zoom on selected slice", format="jpeg", jpeg_quality=92)
+        self._build_photo_panel()
 
         with g.add_folder("Slice"):
             self.side_filter = g.add_dropdown("Curb side", ["Both", "Left", "Right"])
@@ -869,6 +896,7 @@ class CurbViewer:
             self.show_ctx = g.add_checkbox("LiDAR context", True)
             self.show_all_pts = g.add_checkbox("Points of all slices", False)
             self.show_labels = g.add_checkbox("Height labels", True)
+            self.show_step = g.add_checkbox("Step marker", True, hint="Red vertical line: the selected slice's step")
             self.show_cam = g.add_checkbox("Camera position", True)
             self.lock_cam = g.add_checkbox("Lock camera between frames", False,
                                            hint="Off: the view follows the car when you change frame. "
@@ -897,6 +925,7 @@ class CurbViewer:
         self.exag_slider.on_update(lambda _: self._set_exag(self.exag_slider.value))
         self.color_mode.on_update(lambda _: self._recolor())
         self.pt_size.on_update(lambda _: self._refresh_scene())
+        self.show_step.on_update(lambda _: self._update_step_marker())
         for cb in (self.show_ctx, self.show_all_pts, self.show_ribbons, self.show_labels, self.show_cam):
             cb.on_update(lambda _: self._refresh_scene())
         for ctl in (self.rib_len, self.rib_margin, self.rib_mode):
@@ -969,6 +998,17 @@ class CurbViewer:
             client.camera.up_direction = (0.0, 0.0, 1.0)
             client.camera.position = self.cam_pos * [1, 1, self.exag] - 6 * back + np.array([0, 0, 6.0])
             client.camera.look_at = target
+
+    def _update_step_marker(self):
+        """Red vertical line for the selected slice's step (recreated on each selection; a dict so that
+        switch_frame's cleanup removes it with the other handles)."""
+        for node in self.handles.pop("step", {}).values():
+            node.remove()
+        if not self.show_step.value:
+            return
+        p = self.fr.local(self.fr.slices[self.sel]["step_xyz"]) + LIFT
+        self.handles["step"] = dict(line=self.server.scene.add_line_segments(
+            "/world/step", p[None], STEP_COLOR, thickness=7, thickness_units="screen"))
 
     def _set_exag(self, e):
         with self.lock:
@@ -1090,16 +1130,53 @@ class CurbViewer:
             if self.slice_dd.value != fr.describe(k):
                 self.slice_dd.value = fr.describe(k)  # on_update sees k == self.sel and does nothing
             self.info.content = readout(fr, k)
+            if self.photo_autozoom.value:
+                self._set_photo_box(True)
             self._render_photo()
             self.xsec.figure = cross_section_figure(fr, k)
             self.rgb_plot.figure = rgb_evidence_figure(fr, k)
             self.hplot.figure = heights_figure(fr, k, vis)
+            self._update_step_marker()
             self._refresh_scene()
 
+    # ---------------- photo panel
+    def _build_photo_panel(self):
+        """The photo in its own floating window at the top left of the 3D view (move / resize by its
+        header). Scroll = zoom, drag = pan, double-click = back to the current window."""
+        g = self.server.gui
+        self.photo_view_box, self.photo_view_rev = (0, self.fr.W, 0, self.fr.H), 0
+        floating = hasattr(g, "add_panel")            # older viser: fall back to a side-panel folder
+        panel = g.add_panel() if floating else None
+        with (panel.add_tab("Photo") if floating else g.add_folder("Photo")):
+            self.photo = g.add_plotly(go.Figure(), aspect=0.3,
+                                      config=dict(scrollZoom=True, displaylogo=False, doubleClick="reset"))
+            view = g.add_button_group("View", ["Zoom to slice", "Full image"])
+            self.photo_autozoom = g.add_checkbox("Zoom to each selected slice", False)
+            self.photo_overlay = g.add_checkbox("Overlay", True, hint="Off = the clean camera image")
+            with g.add_folder("Layers", expand_by_default=False):
+                self.photo_layers = {n: g.add_checkbox(n, n in PHOTO_LAYERS_ON) for n in PHOTO_LAYERS}
+        if floating:
+            panel.float(x=12, y=12, width=760)
+
+        view.on_click(lambda _: self.set_photo_view(slice_zoom=view.value.startswith("Zoom")))
+        self.photo_autozoom.on_update(lambda _: self.photo_autozoom.value and self.set_photo_view(True))
+        for cb in [self.photo_overlay, *self.photo_layers.values()]:
+            cb.on_update(lambda _: self._render_photo())
+
+    def _set_photo_box(self, slice_zoom):
+        fr = self.fr
+        self.photo_view_box = slice_view_box(fr, self.sel) if slice_zoom else (0, fr.W, 0, fr.H)
+        self.photo_view_rev += 1          # new axis uirevision -> plotly applies this window
+
+    def set_photo_view(self, slice_zoom):
+        with self.lock:
+            self._set_photo_box(slice_zoom)
+            self._render_photo()
+
     def _render_photo(self):
-        full, zoom = render_overlay(self.fr, self.sel, self.visible(), self.pick)
-        self.img_full.image = full
-        self.img_zoom.image = zoom
+        layers = {n for n, cb in self.photo_layers.items() if cb.value} if self.photo_overlay.value else set()
+        self.photo.figure = photo_figure(self.fr, self.sel, self.visible(), layers,
+                                         (*self.photo_view_box, self.photo_view_rev), self.pick)
 
     def _focus(self, client):
         if client is None:
