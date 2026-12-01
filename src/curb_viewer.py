@@ -7,7 +7,7 @@ Interactive viewer for one frame's curb slices (the .npz written by results_io.s
     -> open http://localhost:8080   (with several files, pick one in the "Frame" dropdown)
 
 Controls (click the 3D view first so the page has focus; press ? in the viewer for this list)
-  → / ←                    nearer / farther slice on this curb (wraps around at the ends)
+  → / ←                    farther / nearer slice on this curb (wraps around at the ends)
   shift + ← / →, [ / ]     previous / next frame (the view follows the car, or stays fixed if locked)
   L                        lock / unlock the camera between frames
   Tab                      jump to the other curb (same distance from the camera)
@@ -47,6 +47,11 @@ from viewer.data import (EDGE_THICKNESS, HEIGHT_RANGE, LIFT, ORB_FACTOR, ORB_MIN
 from viewer.figures import (PHOTO_LAYERS, PHOTO_LAYERS_ON, cross_section_figure, heights_figure, photo_figure,
                             readout, rgb_evidence_figure, slice_view_box)
 from viewer.keys import KEY_HELP, KEY_JS, start_key_server
+
+START_ABOVE = -0.7    # m above the car's camera (negative = below it)
+START_BEHIND = -0.9   # m behind it (negative = ahead of it)
+START_RIGHT = -1.2    # m to the right of it (negative = to the left)
+RIGHT_ARROW_GOES_FARTHER = True   # flip to swap what → and ← do when stepping through slices
 
 # ----------------------------------------------------------------------------- viewer
 class CurbViewer:
@@ -223,8 +228,9 @@ class CurbViewer:
         """Actions sent by the in-page key listener (see KEY_JS)."""
         clients = list(self.server.get_clients().values())
         if action in ("slice_prev", "slice_next"):
-            # list order is nearest first (step(+1) = farther): → walks toward the camera, ← away from it
-            self.step(1 if action == "slice_prev" else -1)
+            # step(+1) = one farther from the car, step(-1) = one nearer (both wrap at the ends)
+            right = 1 if RIGHT_ARROW_GOES_FARTHER else -1
+            self.step(right if action == "slice_next" else -right)
         elif action in ("frame_prev", "frame_next"):
             self.step_frame(-1 if action == "frame_prev" else 1)
         elif action == "side":
@@ -235,6 +241,9 @@ class CurbViewer:
         elif action == "camera":
             for c in clients:
                 self._view_from_camera(c)
+        elif action == "print_view":
+            for c in clients:
+                self._print_view(c)
         elif action == "recenter":
             for c in clients:
                 self._reset_camera(c)
@@ -275,7 +284,7 @@ class CurbViewer:
                                                 "actual camera depth (target-only fallback is labelled)")
             g.add_html(
                 '<div style="font-size:12px;opacity:.7;padding:2px 0 4px">'
-                '<b>→ / ←</b> nearer / farther slice · <b>Tab</b> other curb · <b>shift+← / →</b> frame · <b>L</b> lock camera · <b>O</b> photo overlay · <b>Z</b> photo zoom · '
+                '<b>→ / ←</b> farther / nearer slice · <b>Tab</b> other curb · <b>shift+← / →</b> frame · <b>L</b> lock camera · <b>O</b> photo overlay · <b>Z</b> photo zoom · '
                 '<b>?</b> all shortcuts (click the 3D view first)</div>'
                 f'<img src="/__curb_keys_{self.key_port}.png" style="display:none" '
                 f'onerror="{KEY_JS.format(port=self.key_port)}">'
@@ -397,16 +406,36 @@ class CurbViewer:
 
         self.server.on_client_connect(self._reset_camera)
 
+    def _car_axes(self):
+        """(forward, right) unit vectors of the car's camera on the ground plane."""
+        fwd = self.fr.c2w[:3, 2].copy()          # camera z axis = driving direction
+        fwd[2] = 0
+        fwd /= np.linalg.norm(fwd) + 1e-9
+        return fwd, np.array([fwd[1], -fwd[0], 0.0])
+
     def _reset_camera(self, client):
-        """Start view: behind and above the car, looking at the slices."""
-        back = self.fr.c2w[:3, 2].copy()
-        back[2] = 0
-        back /= np.linalg.norm(back) + 1e-9
+        """Start view: just above and a little behind the car's camera (so its box is out of sight), looking
+        down the road at the slices. Offsets are START_* (metres in the 3D scene, relative to the car's camera)."""
+        fwd, right = self._car_axes()
         target = self.fr.local(self.fr.center) * [1, 1, self.exag]
         with client.atomic():
             client.camera.up_direction = (0.0, 0.0, 1.0)
-            client.camera.position = self.cam_pos * [1, 1, self.exag] - 6 * back + np.array([0, 0, 6.0])
+            client.camera.position = (self.cam_pos * [1, 1, self.exag] - START_BEHIND * fwd
+                                      + START_RIGHT * right + np.array([0, 0, START_ABOVE]))
             client.camera.look_at = target
+
+    def _print_view(self, client):
+        """Press P: print where this client's camera is, in the same terms as START_ABOVE / START_BEHIND /
+        START_RIGHT (relative to the car's camera), so a view you like can be turned into the start view."""
+        fwd, right = self._car_axes()
+        cam = self.cam_pos * [1, 1, self.exag]
+        pos, look = np.array(client.camera.position) - cam, np.array(client.camera.look_at) - cam
+        parts = lambda v: (float(v @ fwd), float(v @ right), float(v[2]))
+        pf, pr, pu = parts(pos)
+        lf, lr, lu = parts(look)
+        print(f"\n[view] START_ABOVE = {pu:.2f}   START_BEHIND = {-pf:.2f}   START_RIGHT = {pr:.2f}"
+              f"\n[view] looking at: {lf:.2f} m ahead, {lr:.2f} m right, {lu:.2f} m up of the car camera"
+              f"   (vertical exaggeration {self.exag:g}; frame {int(self.fr.meta['frame'])})", flush=True)
 
     def _update_step_marker(self):
         """Red vertical line for the selected slice's step (recreated on each selection; a dict so that

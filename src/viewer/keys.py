@@ -24,6 +24,7 @@ KEY_JS = (
     "if(k==='f'||k==='F')return 'focus';if(k==='c'||k==='C')return 'camera';"
     "if(k==='l'||k==='L')return 'lock';"
     "if(k==='o'||k==='O')return 'overlay';if(k==='z'||k==='Z')return 'zoom';"
+    "if(k==='p'||k==='P')return 'print_view';"
     "if(k==='Escape')return 'escape';if(k==='?')return 'help';if(k==='Home')return 'recenter';"
     "return null;}};"
     "const h=e=>{{const t=e.target;"
@@ -37,7 +38,7 @@ KEY_JS = (
 KEY_HELP = """
 | Key | Action |
 |---|---|
-| **→ / ←** | nearer / farther slice on this curb (loops at the ends) |
+| **→ / ←** | farther / nearer slice on this curb (loops at the ends) |
 | **Shift + ← / →**, **[ / ]** | previous / next frame |
 | **L** | lock / unlock the camera between frames (off = follow the car) |
 | **Tab** | other curb, at the most similar distance |
@@ -46,6 +47,7 @@ KEY_HELP = """
 | **F** | focus on the selected slice (3D) |
 | **C** | view from the car's camera |
 | **Home** | re-centre the view on this frame |
+| **P** | print the current 3D camera position in the terminal (to choose the start view) |
 | **Esc** | clear the picked point (or close this window) |
 | **?** | show / hide this window |
 | **Shift + click** | pick a point in 3D (shown in the photo) |

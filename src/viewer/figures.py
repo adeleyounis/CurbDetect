@@ -49,7 +49,7 @@ def photo_figure(fr, sel, visible, layers, view, pick=None):
     """layers: names from PHOTO_LAYERS to draw (empty = the clean photo).
     view: (x0, x1, y0, y1, rev) pixel window; bumping rev makes plotly apply it (axis uirevision),
     so the user's own zoom/pan survives re-renders (e.g. stepping through slices)."""
-    fig = go.Figure(go.Image(source=fr.image_b64(dim=bool(layers)), hoverinfo="skip"))
+    fig = go.Figure(go.Image(source=fr.image_b64(), hoverinfo="skip"))
     s = fr.slices[sel]
     order = [k for k in visible if k != sel] + [sel]          # selected drawn last, on top
     color = lambda k: SELECTED if k == sel else SIDE_COLOR[fr.slices[k]["side"]]

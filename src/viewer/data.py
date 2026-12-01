@@ -255,14 +255,13 @@ class Frame:
         s["uv_edges"] = [self.to_uv(e) for e in edges]
         s["curb_zone"] = np.abs(s["s"] - c) <= w / 2 + 0.15
 
-    def image_b64(self, dim=False):
-        """The photo as a JPEG data URI for plotly. dim=True darkens it slightly so overlays stand out."""
-        if dim not in self._img_b64:
-            img = (self.img * 0.85).astype(np.uint8) if dim else self.img
+    def image_b64(self):
+        """The photo as a JPEG data URI for plotly (cached)."""
+        if "img" not in self._img_b64:
             buf = io.BytesIO()
-            Image.fromarray(img).save(buf, format="JPEG", quality=92)
-            self._img_b64[dim] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
-        return self._img_b64[dim]
+            Image.fromarray(self.img).save(buf, format="JPEG", quality=92)
+            self._img_b64["img"] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        return self._img_b64["img"]
 
     def describe(self, k):
         s = self.slices[k]
