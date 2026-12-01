@@ -7,10 +7,11 @@ Interactive viewer for one frame's curb slices (the .npz written by results_io.s
     -> open http://localhost:8080   (with several files, pick one in the "Frame" dropdown)
 
 Controls (click the 3D view first so the page has focus; press ? in the viewer for this list)
-  ← / →                    previous / next slice on this curb, nearest to farthest (wraps around)
+  → / ←                    nearer / farther slice on this curb (wraps around at the ends)
   shift + ← / →, [ / ]     previous / next frame (the view follows the car, or stays fixed if locked)
   L                        lock / unlock the camera between frames
   Tab                      jump to the other curb (same distance from the camera)
+  O / Z                    photo: overlay on-off / zoom to the selected slice and back to the full image
   F / C / Home             focus selected slice / view from camera / re-centre on this frame
   Esc                      clear the picked point (or close the help window)
   click an orb or ribbon   select that slice
@@ -477,7 +478,7 @@ def cross_section_figure(fr, k):
         title=dict(text=f"slice {k} · {s['side']} curb · step {s['step_cm']:.1f} cm", font=dict(size=13)),
         xaxis_title="across curb s (cm), road → sidewalk", yaxis_title="world z (cm)",
         margin=dict(l=50, r=10, t=35, b=40), legend=dict(orientation="h", y=-0.25, font=dict(size=10)),
-        plot_bgcolor="white", height=330,
+        plot_bgcolor="white",
     )
     # explicit range (the browser keeps a previous "reversed" state otherwise);
     # left curbs are flipped so the plot reads like the image
@@ -640,6 +641,7 @@ KEY_JS = (
     "if(k==='Tab'&&!e.shiftKey)return 'side';"
     "if(k==='f'||k==='F')return 'focus';if(k==='c'||k==='C')return 'camera';"
     "if(k==='l'||k==='L')return 'lock';"
+    "if(k==='o'||k==='O')return 'overlay';if(k==='z'||k==='Z')return 'zoom';"
     "if(k==='Escape')return 'escape';if(k==='?')return 'help';if(k==='Home')return 'recenter';"
     "return null;}};"
     "const h=e=>{{const t=e.target;"
@@ -653,11 +655,13 @@ KEY_JS = (
 KEY_HELP = """
 | Key | Action |
 |---|---|
-| **← / →** | previous / next slice on this curb, nearest to farthest (loops at the ends) |
+| **→ / ←** | nearer / farther slice on this curb (loops at the ends) |
 | **Shift + ← / →**, **[ / ]** | previous / next frame |
 | **L** | lock / unlock the camera between frames (off = follow the car) |
 | **Tab** | other curb, at the most similar distance |
-| **F** | focus on the selected slice |
+| **O** | photo: overlay on / off (off = clean camera image) |
+| **Z** | photo: zoom to the selected slice / back to the full image |
+| **F** | focus on the selected slice (3D) |
 | **C** | view from the car's camera |
 | **Home** | re-centre the view on this frame |
 | **Esc** | clear the picked point (or close this window) |
@@ -832,8 +836,8 @@ class CurbViewer:
         self.select(k)
 
     def step(self, d):
-        """← / →: the previous / next slice on the same curb, by fitted distance from the camera.
-        Loops: → on the farthest goes to the nearest, ← on the nearest to the farthest."""
+        """+1 / -1: the farther / nearer slice on the same curb, by fitted distance from the camera.
+        Loops: past the farthest goes to the nearest, past the nearest to the farthest. (→ is -1, ← is +1.)"""
         vis = set(self.visible())
         seq = [k for k in self.fr.order[self.fr.slices[self.sel]["side"]] if k in vis]
         if self.sel in seq:
@@ -873,7 +877,8 @@ class CurbViewer:
         """Actions sent by the in-page key listener (see KEY_JS)."""
         clients = list(self.server.get_clients().values())
         if action in ("slice_prev", "slice_next"):
-            self.step(-1 if action == "slice_prev" else 1)
+            # list order is nearest first (step(+1) = farther): → walks toward the camera, ← away from it
+            self.step(1 if action == "slice_prev" else -1)
         elif action in ("frame_prev", "frame_next"):
             self.step_frame(-1 if action == "frame_prev" else 1)
         elif action == "side":
@@ -894,6 +899,10 @@ class CurbViewer:
             self.toggle_help()
         elif action == "lock":
             self.lock_cam.value = not self.lock_cam.value
+        elif action == "overlay":
+            self.photo_overlay.value = not self.photo_overlay.value      # its on_update re-renders the photo
+        elif action == "zoom":
+            self.set_photo_view(not self.photo_zoomed)
 
     def visible(self):
         f = self.side_filter.value.lower()
@@ -904,15 +913,9 @@ class CurbViewer:
     def _build_gui(self):
         g, fr = self.server.gui, self.fr
         self._switching = False
-        if len(self.paths) > 1:
-            self.frame_dd = g.add_dropdown("Frame", [frame_label(p) for p in self.paths],
-                                           hint=f"{len(self.paths)} files; each is loaded the first time you open it")
-            self.frame_dd.on_update(lambda _: self.switch_frame(self.frame_dd.options.index(self.frame_dd.value)))
-            # (switch_frame returns early when the index is already current, so setting it from keys is safe)
-        self.header = g.add_markdown(self._header())
 
-        self._build_photo_panel()
-
+        # top of the side panel: which slice (curb side + slice), then its cross-section (title = slice · curb ·
+        # step), then the fit statistics. Everything else follows.
         with g.add_folder("Slice"):
             self.side_filter = g.add_dropdown("Curb side", ["Both", "Left", "Right"])
             self._dd = {fr.describe(k): k for k in fr.sequence}
@@ -921,17 +924,26 @@ class CurbViewer:
                                                 "actual camera depth (target-only fallback is labelled)")
             g.add_html(
                 '<div style="font-size:12px;opacity:.7;padding:2px 0 4px">'
-                '<b>← / →</b> slice on this curb · <b>Tab</b> other curb · <b>shift+← / →</b> frame · <b>L</b> lock camera · '
+                '<b>→ / ←</b> nearer / farther slice · <b>Tab</b> other curb · <b>shift+← / →</b> frame · <b>L</b> lock camera · <b>O</b> photo overlay · <b>Z</b> photo zoom · '
                 '<b>?</b> all shortcuts (click the 3D view first)</div>'
                 f'<img src="/__curb_keys_{self.key_port}.png" style="display:none" '
                 f'onerror="{KEY_JS.format(port=self.key_port)}">'
             )
             self.side_note = g.add_markdown("")
-            self.info = g.add_markdown("")
             self.pick_info = g.add_markdown("")
 
-        with g.add_folder("Cross-section"):
-            self.xsec = g.add_plotly(go.Figure(), aspect=1.6)
+        self.xsec = g.add_plotly(go.Figure(), aspect=0.65)      # height / width, as in the PR 2 viewer
+        with g.add_folder("Fit statistics", expand_by_default=False):
+            self.info = g.add_markdown("")
+
+        if len(self.paths) > 1:
+            self.frame_dd = g.add_dropdown("Frame", [frame_label(p) for p in self.paths],
+                                           hint=f"{len(self.paths)} files; each is loaded the first time you open it")
+            self.frame_dd.on_update(lambda _: self.switch_frame(self.frame_dd.options.index(self.frame_dd.value)))
+            # (switch_frame returns early when the index is already current, so setting it from keys is safe)
+        self.header = g.add_markdown(self._header())
+
+        self._build_photo_panel()
 
         with g.add_folder("RGB edge evidence", expand_by_default=False):
             self.rgb_plot = g.add_plotly(go.Figure(), aspect=2.0)
@@ -1191,7 +1203,7 @@ class CurbViewer:
         """The photo in its own floating window at the top left of the 3D view (move / resize by its
         header). Scroll = zoom, drag = pan, double-click = back to the current window."""
         g = self.server.gui
-        self.photo_view_box, self.photo_view_rev = (0, self.fr.W, 0, self.fr.H), 0
+        self.photo_view_box, self.photo_view_rev, self.photo_zoomed = (0, self.fr.W, 0, self.fr.H), 0, False
         floating = hasattr(g, "add_panel")            # older viser: fall back to a side-panel folder
         panel = g.add_panel() if floating else None
         with (panel.add_tab("Photo") if floating else g.add_folder("Photo")):
@@ -1212,6 +1224,7 @@ class CurbViewer:
 
     def _set_photo_box(self, slice_zoom):
         fr = self.fr
+        self.photo_zoomed = bool(slice_zoom)
         self.photo_view_box = slice_view_box(fr, self.sel) if slice_zoom else (0, fr.W, 0, fr.H)
         self.photo_view_rev += 1          # new axis uirevision -> plotly applies this window
 
