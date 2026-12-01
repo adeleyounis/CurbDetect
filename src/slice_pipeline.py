@@ -21,34 +21,21 @@ import time
 import numpy as np
 
 import analyze_boundary
-import curb_candidate_quality
 import curb_rgb_edges
-import curb_surface_fit
 import results_io
 # moved to slice_computation/points.py; re-exported so existing callers (sp.load_frame, sp.ROAD_ID, ...) still work
 from slice_computation.points import (DEFAULT_SEQ, DEFAULT_SPLIT, ROAD_ID, SIDEWALK_ID, load_frame,  # noqa: F401
                                       visible_mask)  # noqa: F401
-from slice_computation.points import camera_side as _camera_side
-from slice_computation import positions
-from slice_computation.positions import depth_in_range as _depth_in_range
+from slice_computation.points import camera_side as _camera_side  # noqa: F401
+from slice_computation import measure, positions
+from slice_computation.measure import supported_rgb_evidence as _supported_rgb_evidence  # noqa: F401
+from slice_computation.positions import depth_in_range as _depth_in_range  # noqa: F401
 
 # defaults live in slice_computation/points.py (DEFAULT_SEQ, ROAD_ID, ...) and slice_computation/config.py
 from slice_computation.config import (BALANCED_ACCEPTANCE_POLICY, DEFAULT_ACROSS_HALF_WIDTH_M,  # noqa: F401
                                       _PIPELINE_ONLY_OPTIONS, _require_balanced, _validate_fitting_kwargs,  # noqa: F401
                                       acceptance_policy, add_fitting_arguments, candidate_budget,  # noqa: F401
                                       fitting_kwargs)  # noqa: F401
-
-
-def _supported_rgb_evidence(edge, mode="balanced"):
-    if mode != "balanced" or edge.get("validation_method") != "normal_gradient_profile_balanced_v1":
-        return False
-    if (edge.get("validated") is True and edge.get("decision") == "accepted"
-            and edge.get("status") == "accepted"):
-        return True
-    return (edge.get("image_boundary_supported") is True
-            and edge.get("evidence_tier") == "boundary_only"
-            and edge.get("decision") == "boundary_supported"
-            and edge.get("status") == "boundary_supported")
 
 
 def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num=None, seed=0,
@@ -127,95 +114,10 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
     for i, target in enumerate(target_depths, start=1):
         site = positions.band_site(fr, i, target, ground_visible, in_range, fit_config, road_id, sidewalk_id,
                                    candidate_num, seed, requested_bands=n, effective_bands=len(target_depths))
-        band, depth_cloud, anchors, sampling = site["band"], site["depth_cloud"], site["anchors"], site["sampling"]
-        result, anchor_used = None, None
-        actual_depth = accepted_camera_side = None
-        attempts = []
-        for candidate_index, anchor in enumerate(anchors, start=1):
-            # Preserve the evidence behind rejected proposals as well as the final choice.
-            attempt = dict(candidate_index=candidate_index,
-                           anchor_xy=np.asarray(anchor, float).tolist(),
-                           decision="unverified", stage="initial_fit", reason="no_initial_fit")
-            attempts.append(attempt)
-            if sampling.get("camera_sides"):
-                attempt["camera_side"] = sampling["camera_sides"][candidate_index - 1]
-            cand = analyze_boundary.boundary_estimator(
-                depth_cloud, anchor, road_id, sidewalk_id, **estimator_kwargs)
-            if cand is not None:
-                attempt["initial_height_cm"] = float(cand["step_cm"])
-                attempt["height_cm"] = float(cand["step_cm"])
-                if fit_config["refine_curb"]:
-                    cand = curb_surface_fit.refine_vertical_surfaces(cand, road_id, sidewalk_id)
-                    if cand is None:
-                        attempt.update(stage="interior_fit", reason="insufficient_reliable_surface_support")
-                        continue
-                    attempt["height_cm"] = float(cand["step_cm"])
-                    attempt["fitted_anchor_xyz"] = results_io.fitted_anchor_xyz(cand).tolist()
-                    quality = curb_candidate_quality.assess_curb_candidate(cand, mode=validation_mode)
-                    cand["refinement"]["initial_candidate_quality"] = quality
-                    cand["refinement"]["candidate_quality"] = quality
-                    attempt["initial_candidate_quality"] = quality
-                    attempt["candidate_quality"] = quality
-                    if quality.get("accepted") is not True:
-                        attempt.update(stage="geometry_validation",
-                                       reason=quality.get("reason", "unsupported_step"))
-                        continue
-                    cand["refinement"]["slice_half_width_m"] = fit_config["slice_half_width_m"]
-                    cand = curb_rgb_edges.refine_top_edge(
-                        cand, rgb_context, fr["cam_to_world"], fr["proj_matrix"],
-                        validation_mode=validation_mode)
-                    edge = cand.get("refinement", {}).get("rgb_edge", {})
-                    attempt["rgb_edge"] = edge
-                    attempt["height_cm"] = float(cand["step_cm"])
-                    attempt["fitted_anchor_xyz"] = results_io.fitted_anchor_xyz(cand).tolist()
-                    if not _supported_rgb_evidence(edge, validation_mode):
-                        decision = edge.get("decision", "unverified")
-                        attempt.update(stage="rgb_validation",
-                                       decision=decision if decision in ("rejected", "unverified") else "unverified",
-                                       reason=edge.get("reason", "rgb_validation_missing"))
-                        continue
-                    # A validated image correction still has to agree with the
-                    # observed surfaces. Save quality for the actual exported height.
-                    final_quality = curb_candidate_quality.assess_curb_candidate(cand, mode=validation_mode)
-                    cand["refinement"]["candidate_quality"] = final_quality
-                    attempt["candidate_quality"] = final_quality
-                    if final_quality.get("accepted") is not True:
-                        attempt.update(stage="final_geometry_validation", decision="unverified",
-                                       reason=final_quality.get("reason", "unsupported_corrected_height"))
-                        continue
-                    raised = (bool(final_quality.get("step_evidence", final_quality.get("accepted")))
-                              and edge.get("validated") is True)
-                    tier = "raised_curb" if raised else "boundary_height"
-                    cand["refinement"]["selection"] = dict(
-                        mode=validation_mode, evidence_tier=tier,
-                        image_boundary_supported=True,
-                        height_discontinuity_resolved=bool(raised),
-                        negative_height_unresolved=bool(final_quality.get("negative_height_unresolved", False)),
-                    )
-                    attempt["evidence_tier"] = tier
-                fitted_xyz = results_io.fitted_anchor_xyz(cand)
-                if not np.isfinite(fitted_xyz).all():
-                    attempt.pop("fitted_anchor_xyz", None)
-                    attempt.update(stage="depth_limit", decision="rejected",
-                                   fitted_camera_depth_m=None,
-                                   reason="invalid_fitted_position")
-                    continue
-                fitted_depth = float(results_io.camera_depths(
-                    np.asarray(fitted_xyz)[None, :], fr["cam_to_world"], fr["proj_matrix"])[0])
-                attempt["fitted_anchor_xyz"] = fitted_xyz.tolist()
-                attempt["fitted_camera_depth_m"] = fitted_depth if np.isfinite(fitted_depth) else None
-                if not _depth_in_range(fitted_depth, minimum, maximum) or fitted_depth <= 0:
-                    attempt.update(stage="depth_limit", decision="rejected",
-                                   reason="final_curb_outside_depth_limits")
-                    continue
-                fitted_side = _camera_side(fitted_xyz, world_to_camera)
-                attempt["fitted_camera_side"] = fitted_side
-                attempt.update(stage="rgb_validation" if fit_config["refine_curb"] else "initial_fit",
-                               decision="accepted", reason=attempt.get("evidence_tier", "validated_top_edge")
-                               if fit_config["refine_curb"] else "geometry_fit_only")
-                result, anchor_used = cand, anchor
-                actual_depth, accepted_camera_side = fitted_depth, fitted_side
-                break
+        band, sampling = site["band"], site["sampling"]
+        attempts, result, anchor_used, actual_depth, accepted_camera_side = measure.measure_site(
+            fr, site, road_id, sidewalk_id, fit_config, estimator_kwargs, rgb_context, world_to_camera,
+            validation_mode)
         sampling.update(accepted_camera_side=accepted_camera_side)
 
         cloud_idx = side = None
