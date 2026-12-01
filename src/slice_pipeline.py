@@ -29,6 +29,8 @@ import results_io
 from slice_computation.points import (DEFAULT_SEQ, DEFAULT_SPLIT, ROAD_ID, SIDEWALK_ID, load_frame,  # noqa: F401
                                       visible_mask)  # noqa: F401
 from slice_computation.points import camera_side as _camera_side
+from slice_computation import positions
+from slice_computation.positions import depth_in_range as _depth_in_range
 
 # defaults live in slice_computation/points.py (DEFAULT_SEQ, ROAD_ID, ...) and slice_computation/config.py
 from slice_computation.config import (BALANCED_ACCEPTANCE_POLICY, DEFAULT_ACROSS_HALF_WIDTH_M,  # noqa: F401
@@ -47,17 +49,6 @@ def _supported_rgb_evidence(edge, mode="balanced"):
             and edge.get("evidence_tier") == "boundary_only"
             and edge.get("decision") == "boundary_supported"
             and edge.get("status") == "boundary_supported")
-
-
-def _depth_in_range(z, min_depth_m=None, max_depth_m=None):
-    """Inclusive limits on forward camera depth, not world height or radial range."""
-    z = np.asarray(z, dtype=float)
-    inside = np.isfinite(z)
-    if min_depth_m is not None:
-        inside &= z >= min_depth_m
-    if max_depth_m is not None:
-        inside &= z <= max_depth_m
-    return inside
 
 
 def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num=None, seed=0,
@@ -117,13 +108,11 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
         fit_config["max_ramp_width_m"] = 0.0
     estimator_kwargs = {k: v for k, v in fit_config.items() if k not in _PIPELINE_ONLY_OPTIONS}
     minimum, maximum = fit_config["min_depth_m"], fit_config["max_depth_m"]
-    cloud, z, idx = fr["cloud"], fr["z"], fr["idx"]
-    ground_visible = np.isin(cloud["semantic"][idx], [road_id, sidewalk_id])
-    in_range = _depth_in_range(z, minimum, maximum)
-    eligible_ground = ground_visible & in_range
+    z, idx = fr["z"], fr["idx"]
+    ground_visible, in_range, eligible_ground = positions.classify_ground(fr, road_id, sidewalk_id, minimum, maximum)
     if not eligible_ground.any():
         return []
-    target_depths = np.linspace(*np.percentile(z[eligible_ground], [10, 90]), int(n))
+    target_depths = positions.depth_targets(z, eligible_ground, n)
 
     rgb_context = None
     if fit_config["refine_curb"]:
@@ -136,22 +125,9 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
     world_to_camera = np.linalg.inv(np.asarray(fr["cam_to_world"], float))
     out = []
     for i, target in enumerate(target_depths, start=1):
-        band = ground_visible & (np.abs(z - target) <= fit_config["band_halfwidth"])
-        depth_cloud = {k: val[idx[band]] for k, val in cloud.items()}
-        candidate_band = band & in_range
-        candidate_cloud = {k: val[idx[candidate_band]] for k, val in cloud.items()}
-        band_seed = None if seed is None else seed + i
-        if fit_config["refine_curb"]:
-            anchors, sampling = analyze_boundary.balanced_boundary_candidates(
-                candidate_cloud, road_id, sidewalk_id, fr["cam_to_world"], n=candidate_num,
-                seed=band_seed, slice_half_width_m=fit_config["slice_half_width_m"])
-        else:
-            anchors = analyze_boundary.boundary_candidates(
-                candidate_cloud, road_id, sidewalk_id, n=candidate_num, seed=band_seed)
-            sampling = dict(method="legacy_random_spacing", min_spacing_m=5.0,
-                            budget=candidate_num, proposed=len(anchors))
-        sampling.update(selection_policy="independent_depth_bands_first_valid",
-                        requested_depth_bands=int(n), effective_depth_bands=len(target_depths))
+        site = positions.band_site(fr, i, target, ground_visible, in_range, fit_config, road_id, sidewalk_id,
+                                   candidate_num, seed, requested_bands=n, effective_bands=len(target_depths))
+        band, depth_cloud, anchors, sampling = site["band"], site["depth_cloud"], site["anchors"], site["sampling"]
         result, anchor_used = None, None
         actual_depth = accepted_camera_side = None
         attempts = []
