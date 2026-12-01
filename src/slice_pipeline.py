@@ -30,91 +30,11 @@ from slice_computation.points import (DEFAULT_SEQ, DEFAULT_SPLIT, ROAD_ID, SIDEW
                                       visible_mask)  # noqa: F401
 from slice_computation.points import camera_side as _camera_side
 
-# defaults (DEFAULT_SEQ, DEFAULT_SPLIT, ROAD_ID, SIDEWALK_ID) live in slice_computation/points.py
-BALANCED_ACCEPTANCE_POLICY = "geometry_and_rgb_balanced_v3"
-DEFAULT_ACROSS_HALF_WIDTH_M = 3.0
-_PIPELINE_ONLY_OPTIONS = {"band_halfwidth", "min_depth_m", "max_depth_m", "refine_curb", "validation_mode"}
-
-
-def _require_balanced(mode):
-    """Retain old keyword calls without accepting a second validation policy."""
-    if mode != "balanced":
-        raise ValueError("Only balanced validation is supported; omit validation_mode "
-                         "or use validation_mode='balanced'")
-
-
-def add_fitting_arguments(parser):
-    """Share the vertical-height workflow between the compute/check tools."""
-    parser.add_argument("--min-depth", type=float, default=None,
-                        help="minimum curb-candidate camera depth in metres (inclusive; default: no limit)")
-    parser.add_argument("--max-depth", type=float, default=None,
-                        help="maximum curb-candidate camera depth in metres (inclusive; default: no limit)")
-    parser.add_argument("--band-halfwidth", type=float, default=2.0,
-                        help="camera-depth band half-width in metres (default: 2)")
-    parser.add_argument("--window-width", type=float, default=6.0,
-                        help="XY context window full width in metres (default: 6)")
-    parser.add_argument("--slice-half-width", type=float, default=0.5,
-                        help="along-curb slice half-width in metres (default: 0.5; total 1 m)")
-    parser.add_argument("--refine-curb", action="store_true",
-                        help="refit interior road/sidewalk surfaces, validate the RGB boundary, and reject "
-                             "unsupported candidates using balanced validation; may make a small height "
-                             "correction (default: off)")
-    # Existing compute/check entry points read this field; it is fixed metadata,
-    # not a command-line selector. This preserves their local settings/defaults.
-    parser.set_defaults(validation_mode="balanced")
-    note = ("Fits use a vertical step. Across-curb support is fixed internally at +/-3 m; "
-            "the visible curb ribbon is not the full support area. Use --slice-half-width "
-            "to change the amount of curb pooled along its length. --refine-curb always "
-            "uses balanced validation. Omit it for a geometry-only baseline.")
-    parser.epilog = (parser.epilog + "\n\n" if parser.epilog else "") + note
-
-
-def _validate_fitting_kwargs(config):
-    _require_balanced(config.get("validation_mode", "balanced"))
-    band = config["band_halfwidth"]
-    if not np.isfinite(band) or band <= 0:
-        raise ValueError("band_halfwidth must be finite and greater than zero")
-    minimum, maximum = config.get("min_depth_m"), config.get("max_depth_m")
-    if minimum is not None and (not np.isfinite(minimum) or minimum < 0):
-        raise ValueError("min_depth_m must be finite and nonnegative")
-    if maximum is not None and (not np.isfinite(maximum) or maximum <= 0):
-        raise ValueError("max_depth_m must be finite and greater than zero")
-    if minimum is not None and maximum is not None and minimum >= maximum:
-        raise ValueError("min_depth_m must be smaller than max_depth_m")
-    if config.get("refine_curb") and not config["include_vertical_step"]:
-        raise ValueError("refine_curb=True requires include_vertical_step=True for a vertical facade")
-    analyze_boundary.validate_fit_parameters(
-        **{k: v for k, v in config.items() if k not in _PIPELINE_ONLY_OPTIONS})
-
-
-def fitting_kwargs(args):
-    """Translate shared CLI controls into the fixed vertical fitting configuration."""
-    _require_balanced(getattr(args, "validation_mode", "balanced"))
-    config = dict(band_halfwidth=args.band_halfwidth, window_width=args.window_width,
-                  slice_half_width_m=args.slice_half_width,
-                  across_half_width_m=DEFAULT_ACROSS_HALF_WIDTH_M,
-                  max_ramp_width_m=0.0, include_vertical_step=True,
-                  min_depth_m=args.min_depth, max_depth_m=args.max_depth,
-                  refine_curb=args.refine_curb, validation_mode="balanced")
-    _validate_fitting_kwargs(config)
-    return config
-
-
-def acceptance_policy(config):
-    _require_balanced(config.get("validation_mode", "balanced"))
-    if not config.get("refine_curb"):
-        return "geometry_only"
-    return BALANCED_ACCEPTANCE_POLICY
-
-
-def candidate_budget(candidate_num, refine_curb=False, validation_mode="balanced"):
-    """Use 12 proposals for refinement, or 5 for the geometry-only baseline."""
-    _require_balanced(validation_mode)
-    if candidate_num is None:
-        return 12 if refine_curb else 5
-    if isinstance(candidate_num, bool) or not isinstance(candidate_num, (int, np.integer)) or candidate_num <= 0:
-        raise ValueError("candidate_num must be a positive integer")
-    return int(candidate_num)
+# defaults live in slice_computation/points.py (DEFAULT_SEQ, ROAD_ID, ...) and slice_computation/config.py
+from slice_computation.config import (BALANCED_ACCEPTANCE_POLICY, DEFAULT_ACROSS_HALF_WIDTH_M,  # noqa: F401
+                                      _PIPELINE_ONLY_OPTIONS, _require_balanced, _validate_fitting_kwargs,  # noqa: F401
+                                      acceptance_policy, add_fitting_arguments, candidate_budget,  # noqa: F401
+                                      fitting_kwargs)  # noqa: F401
 
 
 def _supported_rgb_evidence(edge, mode="balanced"):
