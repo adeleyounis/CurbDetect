@@ -1,9 +1,5 @@
 """
-Build the training manifest: one row per accepted slice, from one or more run folders.
-
-    python build_manifest.py ../outputs/runs/big_run_1
-    python build_manifest.py ../outputs/runs/big_run_1 ../outputs/runs/big_run_2 --out ../outputs/manifest.csv
-    python build_manifest.py ../outputs/pre_spacing_restored --block-m 100
+The manifest: one row per accepted slice, from one or more run folders.
 
 A run folder is any folder of *_slices.npz files (compute_slices.py --out ...); a run.json next to them is
 used if present but not required. The manifest is a table you can always rebuild from the run folders, so
@@ -25,18 +21,16 @@ world (and which block of the map, for splitting), and the height the pipeline m
   u, v, focal_px             curb point in the photo (pixels) and focal length, for cropping
   x, y, z                    curb point in world metres
   cam_x, cam_y, cam_z        where the camera was when the photo was taken (world metres)
-  block_id                   <seq>:<ix>_<iy>, the world grid cell of (x, y), block size --block-m
+  block_id                   <seq>:<ix>_<iy>, the world grid cell of (x, y), block size block_m
   image_path, image_exists
   npz_path, npz_sha256       the file the row came from, and its hash
 
-A sidecar <out>.meta.json records when and from what the manifest was built (runs, git commit, settings).
+A sidecar <out stem>.meta.json records when and from what the manifest was built (runs, git commit, settings).
 """
-import argparse
 import csv
 import datetime
 import hashlib
 import json
-import sys
 from collections import Counter
 from pathlib import Path
 
@@ -175,52 +169,41 @@ def summarize(rows):
               "(image_path comes from where the run was made)")
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("runs", nargs="+", type=Path, help="run folder(s) containing *_slices.npz")
-    ap.add_argument("--out", type=Path, default=Path.cwd().parent / "outputs" / "manifest.csv")
-    ap.add_argument("--block-m", type=float, default=DEFAULT_BLOCK_M,
-                    help=f"side of the square map blocks used for block_id (default {DEFAULT_BLOCK_M:g} m)")
-    a = ap.parse_args(argv)
-    if a.block_m <= 0:
-        ap.error("--block-m must be positive")
-    names = [r.resolve().name for r in a.runs]
+def build_manifest(run_dirs, out, block_m=DEFAULT_BLOCK_M, echo=print):
+    """Rows of every run folder -> out (csv) + <out stem>.meta.json. Returns the rows."""
+    run_dirs = [Path(r) for r in run_dirs]
+    names = [r.resolve().name for r in run_dirs]
     if len(set(names)) != len(names):
-        ap.error(f"run folders need distinct names (they become run_id): {names}")
-
+        raise ValueError(f"run folders need distinct names (they become run_id): {names}")
     rows, infos = [], []
-    for run in a.runs:
+    for run in run_dirs:
         if not run.is_dir():
-            ap.error(f"not a folder: {run}")
-        try:
-            got = run_rows(run, a.block_m)
-        except ValueError as exc:
-            print(f"error in {run}: {exc}", file=sys.stderr)
-            return 2
-        print(f"{run}: {len(got)} slices")
+            raise ValueError(f"not a folder: {run}")
+        got = run_rows(run, block_m)
+        echo(f"{run}: {len(got)} slices")
         rows.extend(got)
         infos.append(_run_info(run, len(got)))
     if not rows:
-        print("no slices found", file=sys.stderr)
-        return 1
-
+        raise ValueError("no slices found")
     rows.sort(key=lambda r: (r["run_id"], r["seq"], r["cam_id"], r["frame"], r["band_index"]))
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    with open(a.out, "w", newline="") as f:
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
     meta = dict(
         format_version=1, created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-        manifest=str(a.out.resolve()), manifest_sha256=_sha256(a.out), n_rows=len(rows),
-        block_m=a.block_m, git=git_state(), columns=COLUMNS, runs=infos)
-    meta_path = a.out.with_name(a.out.stem + ".meta.json")
-    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
-
-    summarize(rows)
-    print(f"\nwrote {a.out}\n      {meta_path}")
-    return 0
+        manifest=str(out.resolve()), manifest_sha256=_sha256(out), n_rows=len(rows),
+        block_m=block_m, git=git_state(), columns=COLUMNS, runs=infos)
+    out.with_name(out.stem + ".meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+    return rows
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def read_manifest(path):
+    """Rows of a manifest csv as dicts of strings (the numeric columns are converted by the caller)."""
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        raise ValueError(f"{path} has no rows")
+    return rows

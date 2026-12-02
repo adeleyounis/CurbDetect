@@ -1,9 +1,5 @@
 """
-Choose which frames to slice: evenly spread along the drive, and not in turns, swerves or standing still.
-
-    python select_frames.py --range 0 12000 --every-m 3 --out ../outputs/frames.txt --plot ../outputs/frame_selection.png
-    python compute_slices.py --frames $(cat ../outputs/frames.txt) --n 15 --seed 0 --slice-half-width 0.25 \
-        --min-depth 5 --max-depth 25 --refine-curb --out ../outputs/train_v1
+Choosing frames: which frames of a drive to slice, and which to skip because earlier runs already did them.
 
 A frame is dropped when the car's heading changes too much around it: within +-window-m metres along the path the
 heading spread (max - min, so an S-curve counts even if it ends up pointing the same way) must stay below
@@ -12,7 +8,8 @@ nothing and the data is spread evenly along the street.
 
 The thresholds are a first guess: look at the plot (kept = blue, dropped for turning = red) and adjust.
 """
-import argparse
+import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -72,31 +69,34 @@ def plot(sel, path):
     fig.savefig(path, dpi=130, bbox_inches="tight")
 
 
-def main(argv=None):
-    import data_loader
-    from slice_computation.points import DEFAULT_SEQ
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--root", type=Path, default=Path.cwd().parent / "KITTI-360")
-    ap.add_argument("--seq", default=DEFAULT_SEQ)
-    ap.add_argument("--range", type=int, nargs=2, metavar=("START", "STOP"), help="only frames START <= f < STOP")
-    ap.add_argument("--every-m", type=float, default=3.0, help="keep one frame per this many metres driven (default 3)")
-    ap.add_argument("--window-m", type=float, default=10.0, help="look this far along the path each way (default 10)")
-    ap.add_argument("--max-turn-deg", type=float, default=10.0,
-                    help="drop frames whose heading spread within the window exceeds this (default 10)")
-    ap.add_argument("--out", type=Path, help="write the selected frame numbers here (space separated)")
-    ap.add_argument("--plot", type=Path, help="write a picture of the path: kept / dropped frames")
-    a = ap.parse_args(argv)
-    sel = select_frames(data_loader.load_cam0_to_world(a.root, a.seq), a.every_m, a.window_m, a.max_turn_deg, a.range)
-    summarize(sel, a.every_m)
-    if a.out:
-        a.out.parent.mkdir(parents=True, exist_ok=True)
-        a.out.write_text(" ".join(map(str, sel["frames"])) + "\n")
-        print(f"wrote {a.out}   ->   python compute_slices.py --frames $(cat {a.out}) ...")
-    if a.plot:
-        a.plot.parent.mkdir(parents=True, exist_ok=True)
-        plot(sel, a.plot)
-        print(f"wrote {a.plot}")
+def frames_of_run(run_dir):
+    """Frames an earlier run attempted: from run.json, else frames.txt, else the saved file names."""
+    run_dir = Path(run_dir)
+    if not run_dir.is_dir():
+        raise ValueError(f"no such run folder: {run_dir}")
+    try:
+        record = json.loads((run_dir / "run.json").read_text())
+        frames = {e["frame"] for inv in record["invocations"] for e in inv.get("frames", [])}
+        if frames:
+            return sorted(frames)
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        return sorted(int(t) for t in (run_dir / "frames.txt").read_text().split())
+    except (OSError, ValueError):
+        pass
+    found = {int(m.group(1)) for p in run_dir.iterdir() for m in [re.search(r"_frame(\d+)_", p.name)] if m}
+    if not found:
+        raise ValueError(f"cannot work out which frames {run_dir} used")
+    return sorted(found)
 
 
-if __name__ == "__main__":
-    main()
+def drop_near_done(sel, done_frames, min_dist_m):
+    """Selected frames whose camera is at least min_dist_m (straight-line) from every already-done frame."""
+    index = {int(f): i for i, f in enumerate(sel["all_frames"])}
+    done_xy = np.array([sel["xy"][index[f]] for f in done_frames if f in index]).reshape(-1, 2)
+    keep = []
+    for f in sel["frames"]:
+        if len(done_xy) == 0 or np.hypot(*(done_xy - sel["xy"][index[int(f)]]).T).min() >= min_dist_m:
+            keep.append(int(f))
+    return np.array(keep, dtype=int)

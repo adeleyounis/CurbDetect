@@ -1,22 +1,16 @@
 """
-Browse the dataset on a map: click a dot, see the photo with that photo's slices drawn on it.
+The map browser: click a dot, see the photo with the slices and their fits drawn on it.
 
-    python browse_dataset.py ../outputs/manifest_all.csv --splits ../outputs/splits.csv
-    python browse_dataset.py ../outputs/runs/big_run_3/manifest.csv          # no splits: dots are all "unsplit"
+Left: every slice at its place on the map (world x, y), coloured by split (train / val / test / gap). Click a dot to
+see its camera photo on the right with the fitted profile (a line across the curb) and the LiDAR points of every
+slice in that photo, each slice's height in cm, and the tier colours (green = raised_curb, orange =
+boundary_height); the clicked slice is ringed and its profile is yellow. A zoomed view around the clicked slice sits
+below, because far curbs are only a few pixels tall. The line under the photos gives frame, run, depth, split, and
+the command that opens that frame in curb_viewer.py.
 
-Opens a page in your browser (a small server on this computer; nothing leaves it). Left: every slice at its
-place on the map (world x, y), coloured by split (train / val / test / gap). Click a dot to see its camera
-photo on the right with all slices of that photo marked at their pixel position, labelled with the height in
-cm and coloured by tier (green = raised_curb, orange = boundary_height), the clicked one ringed. A zoomed
-view around the clicked slice sits below it, because far curbs are only a few pixels tall. The line under the
-photos gives frame, run, depth, split, and the command that opens that frame in curb_viewer.py.
-
-Needs only the manifest (and splits.csv if you have it); it reads no .npz files. Photos are read from the
-image_path column, so run it on the computer that has the KITTI-360 images. Stop it with Ctrl-C.
-
-Filters (top left) hide splits or tiers on the map; "show gap" is how you inspect the photos that were cut.
+It reads the manifest and splits.csv, and the .npz of a photo when you click it (for the fits). Photos are read
+from the image_path column, so run it on the computer that has the KITTI-360 images.
 """
-import argparse
 import csv
 import json
 import mimetypes
@@ -315,32 +309,18 @@ def serve(rows, port, open_browser=True):
     return server, url
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("manifest", type=Path)
-    ap.add_argument("--splits", type=Path, help="splits.csv from assign_splits.py")
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--no-open", action="store_true", help="don't open the browser automatically")
-    a = ap.parse_args(argv)
-    try:
-        rows = load_rows(a.manifest, a.splits)
-    except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+def run(manifest, splits=None, port=8765, open_browser=True):
+    """Serve the browser until Ctrl-C."""
+    rows = load_rows(manifest, splits)
     found = sum(Path(r["image_path"]).is_file() for r in rows[:50])
     if found == 0:
         print("warning: none of the first 50 image paths exist on this computer; the photos won't show "
               "(run this where the KITTI-360 images are)", file=sys.stderr)
-    server, url = serve(rows, a.port)
+    server, url = serve(rows, port)
     print(f"{len(rows)} slices. Browse at {url}   (Ctrl-C to stop)")
-    if not a.no_open:
+    if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
