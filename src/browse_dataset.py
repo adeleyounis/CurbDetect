@@ -23,10 +23,15 @@ import mimetypes
 import sys
 import threading
 import webbrowser
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-COLUMNS = ("x", "y", "u", "v", "height_cm", "camera_depth_m", "frame", "run_id", "seq", "evidence_tier",
+import numpy as np
+
+import results_io
+
+COLUMNS = ("x", "y", "u", "v", "height_cm", "camera_depth_m", "frame", "slice_index", "run_id", "seq", "evidence_tier",
            "side", "block_id", "sample_id", "npz_path", "image_path")
 
 
@@ -48,6 +53,34 @@ def load_rows(manifest, splits=None):
     return rows
 
 
+MAX_POINTS_PER_SLICE = 300
+
+
+def _pixels(points, cam_to_world, proj_matrix, digits=1):
+    uv = results_io._to_image(np.asarray(points, float), cam_to_world, proj_matrix)
+    return [None if not np.isfinite(p).all() else [round(float(p[0]), digits), round(float(p[1]), digits)]
+            for p in uv]
+
+
+@lru_cache(maxsize=32)
+def fit_json(npz_path):
+    """Everything saved about one photo's slices, projected into the photo's pixels:
+    per slice the fitted profile (a polyline across the curb) and the LiDAR points it was fitted to."""
+    with np.load(npz_path, allow_pickle=False) as data:
+        c2w, proj = np.asarray(data["cam_to_world"], float), np.asarray(data["proj_matrix"], float)
+        road_id, sidewalk_id = int(data["road_id"]), int(data["sidewalk_id"])
+        out = []
+        for k in range(int(data["n_slices"])):
+            xyz, lab = np.asarray(data[f"slice_{k}_xyz"], float), np.asarray(data[f"slice_{k}_lab"])
+            keep = np.unique(np.linspace(0, len(xyz) - 1, min(len(xyz), MAX_POINTS_PER_SLICE)).astype(int))
+            uv = _pixels(xyz[keep], c2w, proj)
+            out.append(dict(
+                slice_index=k, height_cm=float(data["steps_cm"][k]),
+                curve=_pixels(data["curves_xyz"][k], c2w, proj),
+                points=[[p[0], p[1], int(l)] for p, l in zip(uv, lab[keep]) if p is not None]))
+    return json.dumps(dict(slices=out, road_id=road_id, sidewalk_id=sidewalk_id)).encode()
+
+
 def as_columns(rows):
     def num(value):
         try:
@@ -58,7 +91,7 @@ def as_columns(rows):
     for name in COLUMNS + ("split",):
         values = [r.get(name, "") for r in rows]
         out[name] = [num(v) for v in values] if name in ("x", "y", "u", "v", "height_cm", "camera_depth_m") \
-            else [v if name != "frame" else int(float(v)) for v in values]
+            else [int(float(v)) if name in ("frame", "slice_index") else v for v in values]
     return out
 
 
@@ -82,6 +115,12 @@ PAGE = r"""<!doctype html>
  <div id="left"><div id="filters"></div><div id="map"></div></div>
  <div id="right">
   <div id="hint">Click a dot on the map.</div>
+  <div id="layers" style="display:none;margin-bottom:6px">
+   <label><input type="checkbox" id="showCurve" checked> fitted profiles</label>
+   <label style="margin-left:10px"><input type="checkbox" id="showPts" checked> LiDAR points
+    (<span class="dot" style="background:#4670c8"></span>road <span class="dot" style="background:#d75a50"></span>sidewalk)</label>
+   <span id="fitnote" style="color:#a00;margin-left:10px"></span>
+  </div>
   <canvas id="photo" width="900" height="240" style="display:none"></canvas>
   <canvas id="zoom" width="480" height="320" style="display:none"></canvas>
   <div id="info"></div>
@@ -141,18 +180,25 @@ function render(){
 }
 const key=i=>D.run_id[i]+'|'+D.seq[i]+'|'+D.frame[i];
 
+let cur=null;   // {i, img, fit}
 function select(i){
   selected=i; render();
-  const photo=document.getElementById('photo'),zoom=document.getElementById('zoom');
+  const photo=document.getElementById('photo'),zoom=document.getElementById('zoom'),info=document.getElementById('info');
   document.getElementById('hint').style.display='none';
-  const info=document.getElementById('info');
+  document.getElementById('layers').style.display='block';
+  document.getElementById('fitnote').textContent='';
+  cur={i:i,img:null,fit:null};
+  const mine=cur;
   const img=new Image();
-  img.onload=()=>{draw(img,i)};
-  img.onerror=()=>{photo.style.display='none';zoom.style.display='none';
+  img.onload=()=>{if(cur===mine){mine.img=img;draw()}};
+  img.onerror=()=>{if(cur!==mine)return;photo.style.display='none';zoom.style.display='none';
     info.innerHTML=`<b>image not found</b> on this computer:<br><code>${D.image_path[i]}</code>`+describe(i)};
   img.src='/image/'+i;
+  fetch('/fit/'+i).then(r=>r.ok?r.json():Promise.reject()).then(f=>{if(cur===mine){mine.fit=f;draw()}})
+    .catch(()=>{if(cur===mine){mine.fit=false;document.getElementById('fitnote').textContent='no fit file (npz not found)';draw()}});
   info.innerHTML=describe(i);
 }
+['showCurve','showPts'].forEach(id=>document.getElementById(id).addEventListener('change',()=>{if(cur&&cur.img)draw()}));
 
 function describe(i){
   const rows=photoRows[key(i)];
@@ -162,12 +208,32 @@ function describe(i){
    <div>sample <code>${D.sample_id[i]}</code></div>
    <div>3D view: <code>python curb_viewer.py ${D.npz_path[i]}</code></div>`}
 
-function draw(img,i){
+const ROAD_RGB='rgba(70,110,200,.85)', SIDE_RGB='rgba(215,90,80,.85)';
+function drawFit(ctx,fit,i,sx,sy,f,pointR,lineW){
+  // sx,sy: source-pixel offset; f: source->canvas scale
+  const sel=D.slice_index[i], T=(u,v)=>[(u-sx)*f,(v-sy)*f];
+  if(document.getElementById('showPts').checked)
+    for(const sl of fit.slices)for(const p of sl.points){
+      const [u,v]=T(p[0],p[1]);ctx.fillStyle=p[2]===fit.sidewalk_id?SIDE_RGB:ROAD_RGB;
+      ctx.fillRect(u-pointR,v-pointR,2*pointR,2*pointR)}
+  if(document.getElementById('showCurve').checked)
+    for(const sl of fit.slices){
+      const isSel=sl.slice_index===sel;
+      ctx.beginPath();let pen=false;
+      for(const p of sl.curve){if(!p){pen=false;continue}const [u,v]=T(p[0],p[1]);if(pen)ctx.lineTo(u,v);else ctx.moveTo(u,v);pen=true}
+      ctx.lineJoin='round';
+      ctx.lineWidth=(isSel?lineW+2:lineW+1);ctx.strokeStyle='rgba(0,0,0,.75)';ctx.stroke();
+      ctx.lineWidth=(isSel?lineW+0.5:lineW-0.5);ctx.strokeStyle=isSel?'#ffff00':'#ffffff';ctx.stroke()}
+}
+
+function draw(){
+  const {i,img,fit}=cur; if(!img)return;
   const photo=document.getElementById('photo'),zoom=document.getElementById('zoom');
   const rows=photoRows[key(i)];
   const W=Math.min(900,document.getElementById('right').clientWidth-24), s=W/img.naturalWidth;
   photo.width=W;photo.height=Math.round(img.naturalHeight*s);photo.style.display='block';
-  let c=photo.getContext('2d');c.drawImage(img,0,0,photo.width,photo.height);
+  const c=photo.getContext('2d');c.drawImage(img,0,0,photo.width,photo.height);
+  if(fit)drawFit(c,fit,i,0,0,s,1,2);
   const mark=(ctx,u,v,k,sel)=>{
     ctx.beginPath();ctx.arc(u,v,sel?5:4,0,7);ctx.fillStyle=tierColor(D.evidence_tier[k]);ctx.fill();
     ctx.lineWidth=1.5;ctx.strokeStyle='#fff';ctx.stroke();
@@ -177,12 +243,13 @@ function draw(img,i){
     const u=D.u[k]*s,v=D.v[k]*s;mark(c,u,v,k,k===i);
     c.lineWidth=3;c.strokeStyle='rgba(0,0,0,.7)';c.strokeText(D.height_cm[k].toFixed(1),u+6,v-3);
     c.fillStyle='#fff';c.fillText(D.height_cm[k].toFixed(1),u+6,v-3)}
-  // zoom: 120x80 source pixels around the clicked slice
-  const zw=120,zh=80,sx=D.u[i]-zw/2,sy=D.v[i]-zh/2,f=zoom.width/zw;
+  // zoom: 200x133 source pixels around the clicked slice
+  const zw=200,zh=133,sx=D.u[i]-zw/2,sy=D.v[i]-zh/2,f=zoom.width/zw;
   zoom.height=Math.round(zh*f);zoom.style.display='block';
   const z=zoom.getContext('2d');z.imageSmoothingEnabled=false;
   z.fillStyle='#222';z.fillRect(0,0,zoom.width,zoom.height);
   z.drawImage(img,sx,sy,zw,zh,0,0,zoom.width,zoom.height);
+  if(fit)drawFit(z,fit,i,sx,sy,f,2,2);
   for(const k of rows){
     const u=(D.u[k]-sx)*f,v=(D.v[k]-sy)*f;
     if(u>=0&&v>=0&&u<zoom.width&&v<zoom.height)mark(z,u,v,k,k===i)}
@@ -213,6 +280,11 @@ def make_handler(rows, columns):
                 self._send(data, "application/json")
             elif path == "/plotly.js":
                 self._send(plotly_js, "application/javascript")
+            elif path.startswith("/fit/"):
+                try:
+                    self._send(fit_json(rows[int(path.rsplit("/", 1)[1])]["npz_path"]), "application/json")
+                except (ValueError, IndexError, OSError, KeyError):
+                    self._send(b"no fit file", "text/plain", 404)
             elif path.startswith("/image/"):
                 try:
                     row = rows[int(path.rsplit("/", 1)[1])]       # only paths that are in the manifest
