@@ -24,6 +24,7 @@ world (and which block of the map, for splitting), and the height the pipeline m
   acceptance_policy
   u, v, focal_px             curb point in the photo (pixels) and focal length, for cropping
   x, y, z                    curb point in world metres
+  cam_x, cam_y, cam_z        where the camera was when the photo was taken (world metres)
   block_id                   <seq>:<ix>_<iy>, the world grid cell of (x, y), block size --block-m
   image_path, image_exists
   npz_path, npz_sha256       the file the row came from, and its hash
@@ -50,7 +51,7 @@ COLUMNS = [
     "run_id", "sample_id", "seq", "cam_id", "frame", "band_index", "slice_index",
     "side", "camera_side", "camera_depth_m", "target_depth_m", "height_cm", "fit_mse",
     "evidence_tier", "acceptance_policy",
-    "u", "v", "focal_px", "x", "y", "z", "block_id",
+    "u", "v", "focal_px", "x", "y", "z", "cam_x", "cam_y", "cam_z", "block_id",
     "image_path", "image_exists", "npz_path", "npz_sha256",
 ]
 
@@ -88,6 +89,7 @@ def run_rows(run_dir, block_m):
     for path, group in sorted(by_file.items()):
         with np.load(path, allow_pickle=False) as data:
             focal = float(np.asarray(data["proj_matrix"], float)[0, 0])
+            cam = np.asarray(data["cam_to_world"], float)[:3, 3]
             attempts_json = str(data["candidate_attempts_json"]) if "candidate_attempts_json" in data else "[]"
             for sample in sorted(group, key=lambda s: s["source"]["slice_index"]):
                 src = sample["source"]
@@ -108,6 +110,7 @@ def run_rows(run_dir, block_m):
                     acceptance_policy=sample["model_acceptance_policy"],
                     u=_num(uv[0], 3), v=_num(uv[1], 3), focal_px=_num(focal, 3),
                     x=_num(xyz[0], 4), y=_num(xyz[1], 4), z=_num(xyz[2], 4),
+                    cam_x=_num(cam[0], 4), cam_y=_num(cam[1], 4), cam_z=_num(cam[2], 4),
                     block_id=block_id(src["seq"], xyz[0], xyz[1], block_m),
                     image_path=sample["image_path"], image_exists=Path(sample["image_path"]).is_file(),
                     npz_path=path, npz_sha256=src["sha256"],

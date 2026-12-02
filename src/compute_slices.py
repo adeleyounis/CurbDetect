@@ -17,11 +17,15 @@ code, the viewer or the annotation tools, so it never changes a result; build_ma
 For training data, give each run its own folder: ../outputs/runs/<run_id>/.
 """
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import subprocess
 import sys
+import time
 import traceback
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -50,6 +54,8 @@ def parse_args(argv=None):
     ap.add_argument("--sidewalk-id", type=int, default=sp.SIDEWALK_ID)
     ap.add_argument("--context-max", type=int, default=40_000, help="max LiDAR context points saved")
     ap.add_argument("--out", type=Path, default=Path.cwd().parent / "outputs" / "slices")
+    ap.add_argument("--quiet", action="store_true",
+                    help="one progress line and a short summary instead of per-frame messages")
     sp.add_fitting_arguments(ap)
     args = ap.parse_args(argv)
     try:
@@ -58,6 +64,18 @@ def parse_args(argv=None):
     except ValueError as exc:
         ap.error(str(exc))
     return args
+
+
+def show_progress(done, total, frame, status, t0):
+    """One updating line (or a plain line every 10 frames when output is not a terminal)."""
+    elapsed = time.time() - t0
+    eta = elapsed / done * (total - done) if done else 0
+    text = (f"[{done:{len(str(total))}d}/{total}] frame {frame:5d}  {status[:22]:<22} "
+            f"elapsed {int(elapsed) // 60}:{int(elapsed) % 60:02d}  ETA {int(eta) // 60}:{int(eta) % 60:02d}")
+    if sys.stdout.isatty():
+        print("\r" + text, end="\x1b[K", flush=True)
+    elif done % 10 == 0 or done == total:
+        print(text, flush=True)
 
 
 def git_state(repo=None):
@@ -119,55 +137,71 @@ def main(argv=None):
         print(f"Refinement mode: {a.validation_mode}; image-supported boundary heights "
               "and resolved raised curbs are reported separately")
 
-    rows, written, frame_log = [], [], []
+    rows, written, frame_log, notes = [], [], [], []
+    t0 = time.time()
     for frame in frames:
-        fr = dict(seq=a.seq, cam_id=a.cam, frame=frame)
-        results = []
-        try:
-            fr = sp.load_frame(a.root, a.seq, a.split, a.cam, frame)
-            results = sp.run_slices(fr, a.road_id, a.sidewalk_id, a.n, a.candidates, seed,
-                                    **fit_kwargs)
-            good = [r for r in results if r["result"] is not None]
-            if a.refine_curb:
-                report = sp.save_candidate_report(fr, results, a.out, fit_config=fit_kwargs)
-            if not good:
+        buffer = io.StringIO()
+        with (contextlib.redirect_stdout(buffer) if a.quiet else contextlib.nullcontext()):
+            fr = dict(seq=a.seq, cam_id=a.cam, frame=frame)
+            results = []
+            try:
+                fr = sp.load_frame(a.root, a.seq, a.split, a.cam, frame)
+                results = sp.run_slices(fr, a.road_id, a.sidewalk_id, a.n, a.candidates, seed,
+                                        **fit_kwargs)
+                good = [r for r in results if r["result"] is not None]
+                if a.refine_curb:
+                    report = sp.save_candidate_report(fr, results, a.out, fit_config=fit_kwargs)
+                if not good:
+                    retired = sp.retire_stale_frame_output(a.out, a.seq, a.cam, frame)
+                    if retired is not None:
+                        print(f"  preserved previous result outside the viewer's file pattern: {retired}")
+                    empty = "no supported boundaries" if a.validation_mode == "balanced" else "no validated curbs"
+                    rows.append((frame, empty if a.refine_curb else "no fits", "", ""))
+                    frame_log.append(dict(frame=frame, status="no_fits", n_fits=0, n_bands=len(results)))
+                else:
+                    path = sp.save_frame(fr, results, a.out, a.road_id, a.sidewalk_id, context_max=a.context_max)
+                    sides = [r["side"] for r in good]
+                    h = np.array([r["height_cm"] for r in good])
+                    rows.append((frame, f"{len(good)}/{len(results)} fits",
+                                 f"L {sides.count('left')} / R {sides.count('right')}",
+                                 f"{np.min(h):.1f}–{np.max(h):.1f} cm"))
+                    written.append(path)
+                    frame_log.append(dict(frame=frame, status="ok", n_fits=len(good), n_bands=len(results),
+                                          n_left=sides.count("left"), n_right=sides.count("right"),
+                                          height_cm_min=float(np.min(h)), height_cm_max=float(np.max(h)),
+                                          file=Path(path).name))
+            except Exception as e:
                 retired = sp.retire_stale_frame_output(a.out, a.seq, a.cam, frame)
                 if retired is not None:
                     print(f"  preserved previous result outside the viewer's file pattern: {retired}")
-                empty = "no supported boundaries" if a.validation_mode == "balanced" else "no validated curbs"
-                rows.append((frame, empty if a.refine_curb else "no fits", "", ""))
-                frame_log.append(dict(frame=frame, status="no_fits", n_fits=0, n_bands=len(results)))
-                continue
-            path = sp.save_frame(fr, results, a.out, a.road_id, a.sidewalk_id, context_max=a.context_max)
-            sides = [r["side"] for r in good]
-            h = np.array([r["height_cm"] for r in good])
-            rows.append((frame, f"{len(good)}/{len(results)} fits",
-                         f"L {sides.count('left')} / R {sides.count('right')}",
-                         f"{np.min(h):.1f}–{np.max(h):.1f} cm"))
-            written.append(path)
-            frame_log.append(dict(frame=frame, status="ok", n_fits=len(good), n_bands=len(results),
-                                  n_left=sides.count("left"), n_right=sides.count("right"),
-                                  height_cm_min=float(np.min(h)), height_cm_max=float(np.max(h)),
-                                  file=Path(path).name))
-        except Exception as e:
-            retired = sp.retire_stale_frame_output(a.out, a.seq, a.cam, frame)
-            if retired is not None:
-                print(f"  preserved previous result outside the viewer's file pattern: {retired}")
-            if a.refine_curb:
-                try:
-                    report = sp.save_candidate_report(fr, results, a.out,
-                                                      error=f"{type(e).__name__}: {e}", fit_config=fit_kwargs)
-                    print(f"  candidate report: {report}")
-                except Exception as report_error:
-                    print(f"  could not write candidate report: {report_error}")
-            rows.append((frame, f"FAILED: {type(e).__name__}: {e}", "", ""))
-            frame_log.append(dict(frame=frame, status="failed", error=f"{type(e).__name__}: {e}"))
-            if not isinstance(e, (KeyError, ValueError, FileNotFoundError)):
-                traceback.print_exc()
-
-    print("\n frame  result            sides          heights")
-    for frame, res, sides, h in rows:
-        print(f" {frame:5d}  {res:<16}  {sides:<13}  {h}")
+                if a.refine_curb:
+                    try:
+                        report = sp.save_candidate_report(fr, results, a.out,
+                                                          error=f"{type(e).__name__}: {e}", fit_config=fit_kwargs)
+                        print(f"  candidate report: {report}")
+                    except Exception as report_error:
+                        print(f"  could not write candidate report: {report_error}")
+                rows.append((frame, f"FAILED: {type(e).__name__}: {e}", "", ""))
+                frame_log.append(dict(frame=frame, status="failed", error=f"{type(e).__name__}: {e}"))
+                if not isinstance(e, (KeyError, ValueError, FileNotFoundError)):
+                    traceback.print_exc()
+        notes += [ln.strip() for ln in buffer.getvalue().splitlines() if "preserved previous" in ln]
+        if a.quiet:
+            show_progress(len(frame_log), len(frames), frame, rows[-1][1], t0)
+    if a.quiet:
+        counts = Counter(entry["status"] for entry in frame_log)
+        total = sum(entry.get("n_fits", 0) for entry in frame_log)
+        print(f"\n{len(frames)} frames: {counts.get('ok', 0)} with fits, {counts.get('no_fits', 0)} without, "
+              f"{counts.get('failed', 0)} failed; {total} slices saved in {time.time() - t0:.0f} s")
+        for entry in frame_log:
+            if entry["status"] == "failed":
+                print(f"  frame {entry['frame']}: {entry['error']}")
+        for note in notes:
+            print(f"  {note}")
+    else:
+        print("\n frame  result            sides          heights")
+        for frame, res, sides, h in rows:
+            print(f" {frame:5d}  {res:<16}  {sides:<13}  {h}")
 
     try:
         run_file = write_run_file(a.out, dict(
