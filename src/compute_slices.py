@@ -54,6 +54,12 @@ def parse_args(argv=None):
     ap.add_argument("--sidewalk-id", type=int, default=sp.SIDEWALK_ID)
     ap.add_argument("--context-max", type=int, default=40_000, help="max LiDAR context points saved")
     ap.add_argument("--out", type=Path, default=Path.cwd().parent / "outputs" / "slices")
+    ap.add_argument("--spacing", type=float, default=None, metavar="M",
+                    help="even spacing: one slice every M metres along each curb, at stations that are the same in "
+                         "every photo of the drive, instead of --n depth bands (use with --min-depth/--max-depth; "
+                         "3 and 20 m if not given)")
+    ap.add_argument("--spacing-offset", type=float, default=0.0, metavar="M",
+                    help="with --spacing: shift the stations by M metres (default 0)")
     ap.add_argument("--quiet", action="store_true",
                     help="one progress line and a short summary instead of per-frame messages")
     sp.add_fitting_arguments(ap)
@@ -63,6 +69,10 @@ def parse_args(argv=None):
         sp.candidate_budget(args.candidates, args.refine_curb, args.validation_mode)
     except ValueError as exc:
         ap.error(str(exc))
+    if args.spacing is not None and not args.spacing > 0:
+        ap.error("--spacing must be positive")
+    if args.spacing is None and args.spacing_offset:
+        ap.error("--spacing-offset needs --spacing")
     return args
 
 
@@ -133,6 +143,12 @@ def main(argv=None):
     seed = None if a.seed < 0 else a.seed
     fit_kwargs = sp.fitting_kwargs(a)
     print(f"{len(frames)} frame(s) -> {a.out}")
+    drive_path = None
+    if a.spacing is not None:
+        import data_loader
+        from slice_computation import positions
+        drive_path = positions.drive_path(data_loader.load_cam0_to_world(a.root, a.seq))
+        print(f"Even spacing: one slice every {a.spacing:g} m along each curb (offset {a.spacing_offset:g} m)")
     if a.refine_curb:
         print(f"Refinement mode: {a.validation_mode}; image-supported boundary heights "
               "and resolved raised curbs are reported separately")
@@ -147,6 +163,7 @@ def main(argv=None):
             try:
                 fr = sp.load_frame(a.root, a.seq, a.split, a.cam, frame)
                 results = sp.run_slices(fr, a.road_id, a.sidewalk_id, a.n, a.candidates, seed,
+                                        spacing_m=a.spacing, spacing_offset_m=a.spacing_offset, path=drive_path,
                                         **fit_kwargs)
                 good = [r for r in results if r["result"] is not None]
                 if a.refine_curb:

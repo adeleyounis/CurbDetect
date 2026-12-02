@@ -31,7 +31,8 @@ from slice_computation.points import ROAD_ID, SIDEWALK_ID
 def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num=None, seed=0,
                band_halfwidth=2.0, *, window_width=6.0, slice_half_width_m=0.5,
                across_half_width_m=DEFAULT_ACROSS_HALF_WIDTH_M, max_ramp_width_m=0.0, include_vertical_step=True,
-               min_depth_m=None, max_depth_m=None, refine_curb=False, validation_mode="balanced"):
+               min_depth_m=None, max_depth_m=None, refine_curb=False, validation_mode="balanced",
+               spacing_m=None, spacing_offset_m=0.0, path=None):
     """At most one successful boundary fit per independently sampled depth band.
 
     seed=None selects random candidates on every run;
@@ -64,6 +65,11 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
     validation_mode is retained only for existing Python callers; 'balanced' is
     its sole supported value and is recorded in saved metadata.
 
+    spacing_m (with path=positions.drive_path(poses)) replaces the depth bands by sites every spacing_m
+    along each curb, at stations that are the same in every photo of the drive (spacing_offset_m shifts
+    them). Each site has the one anchor on the curb line and no fallback candidates; n and candidate_num
+    are not used. Needs min/max depth (3 and 20 m if not given). Without spacing_m nothing changes.
+
     Each entry: depth/target_depth (band target), camera_depth_m (actual fit or None),
     height_cm, sidewalk_slope, fit, result (estimator output or None),
     anchor, side ("left"/"right"/None), cloud_idx (indices into fr["cloud"] of the slice's points),
@@ -80,6 +86,9 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
                       max_depth_m=None if max_depth_m is None else float(max_depth_m),
                       refine_curb=bool(refine_curb), validation_mode=validation_mode)
     _validate_fitting_kwargs(fit_config)
+    even = spacing_m is not None
+    if even and (path is None or not spacing_m > 0):
+        raise ValueError("spacing_m needs a positive spacing and path=positions.drive_path(poses)")
     candidate_num = candidate_budget(candidate_num, fit_config["refine_curb"], validation_mode)
     if fit_config["refine_curb"]:
         fit_config["max_ramp_width_m"] = 0.0
@@ -89,7 +98,14 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
     ground_visible, in_range, eligible_ground = positions.classify_ground(fr, road_id, sidewalk_id, minimum, maximum)
     if not eligible_ground.any():
         return []
-    target_depths = positions.depth_targets(z, eligible_ground, n)
+    if even:
+        sites = positions.even_spacing_sites(
+            fr, path, spacing=spacing_m, offset=spacing_offset_m,
+            min_depth=3.0 if minimum is None else minimum, max_depth=20.0 if maximum is None else maximum,
+            band_halfwidth=fit_config["band_halfwidth"], road_id=road_id, sidewalk_id=sidewalk_id)
+        target_depths = [site["depth"] for site in sites]
+    else:
+        target_depths = positions.depth_targets(z, eligible_ground, n)
 
     rgb_context = None
     if fit_config["refine_curb"]:
@@ -102,8 +118,12 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
     world_to_camera = np.linalg.inv(np.asarray(fr["cam_to_world"], float))
     out = []
     for i, target in enumerate(target_depths, start=1):
-        site = positions.band_site(fr, i, target, ground_visible, in_range, fit_config, road_id, sidewalk_id,
-                                   candidate_num, seed, requested_bands=n, effective_bands=len(target_depths))
+        if even:
+            site = sites[i - 1]
+            site["sampling"].update(requested_depth_bands=None, effective_depth_bands=len(target_depths))
+        else:
+            site = positions.band_site(fr, i, target, ground_visible, in_range, fit_config, road_id, sidewalk_id,
+                                       candidate_num, seed, requested_bands=n, effective_bands=len(target_depths))
         band, sampling = site["band"], site["sampling"]
         attempts, result, anchor_used, actual_depth, accepted_camera_side = measure.measure_site(
             fr, site, road_id, sidewalk_id, fit_config, estimator_kwargs, rgb_context, world_to_camera,
