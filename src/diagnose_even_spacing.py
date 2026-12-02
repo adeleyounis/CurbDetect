@@ -1,25 +1,65 @@
 """
 Where do the slices of one frame get lost, per side? Run from src/:
 
-    python diagnose_even_spacing.py --frames 250 --refine-curb --spacing 1 --min-depth 3 --max-depth 20
+    python diagnose_even_spacing.py --frames 250 380 --refine-curb --spacing 1 --slice-half-width 0.5 --min-depth 4 --max-depth 16
 
-Prints, for the frame:
+Prints, for each frame:
   1. which semantic labels the visible LiDAR points have on the left / right of the camera
   2. per camera-depth bin and side: road points, sidewalk points, boundary points (road within 0.3 m of sidewalk)
   3. per site (target depth, side): how many candidate anchors, and why each attempt was rejected
   4. with --refine-curb the same run again WITHOUT refinement (geometry only), to see if the image check drops a side
-and saves a top-down picture (camera lateral x vs depth) to --png: road / sidewalk / boundary points,
-the candidate anchors and the accepted fits.
+  6. the numbers behind every RGB-check verdict
+  7/8. the real spacing of the saved slices
+and saves everything into ONE folder (--out-dir, default ../outputs/diagnose), per frame N:
+  frame_<N>_photo.png    the photo with EVERY site marked and coloured by what happened to it, plus a table of all sites
+                         underneath (side, depth, initial step, outcome, RGB numbers)
+  frame_<N>_topdown.png  the top-down picture (camera lateral x vs depth)
+  sites_frame<N>.csv     one row per attempt, with the same numbers
+After the last frame it adds up the outcomes over ALL frames in the folder (reason_tally.csv), so frames from earlier
+runs count too. That table is the answer to "which check removes the most real curbs".
 """
 import argparse
+import csv
 from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
 
+import curb_rgb_edges
 import data_loader
 import slice_pipeline as sp
 from slice_computation import positions
+
+# outcome -> (short code on the photo, colour). Matched on the full "stage:reason", or on the stage for geometry_validation.
+OUTCOME_STYLE = {
+    "accepted": ("ok", "#00e676"),
+    "interior_fit:insufficient_reliable_surface_support": ("int", "#d500f9"),
+    "geometry_validation": ("geo", "#a1887f"),
+    "rgb_validation:occluded_edge": ("occ", "#ff9100"),
+    "rgb_validation:ambiguous_parallel_edges": ("amb", "#ff1744"),
+    "rgb_validation:no_local_edge_contrast": ("ctr", "#00e5ff"),
+    "rgb_validation:weak_or_incoherent_edge": ("weak", "#ffea00"),
+    "rgb_validation:edge_not_at_projected_top": ("top", "#ff80ab"),
+    "rgb_validation:edge_at_search_boundary": ("bnd", "#ffffff"),
+}
+CLEAR_STEP_CM = 7.0      # a lidar-only height this big counts as a clear curb step in the tally
+CSV_FIELDS = ["frame", "side", "site_id", "station_m", "target_depth_m", "camera_depth_m", "attempt", "outcome", "initial_cm",
+              "refit_cm", "peak", "flank", "contrast", "coherent", "alignment", "rival", "peak_offset_px", "hidden", "known",
+              "nearer_by_median_m"]
+
+
+def outcome_of(a):
+    if a.get("decision") == "accepted":
+        return "accepted"
+    return f"{a.get('stage')}:{a.get('reason')}"
+
+
+def style_of(outcome):
+    if outcome in OUTCOME_STYLE:
+        return OUTCOME_STYLE[outcome]
+    if outcome.startswith("geometry_validation"):
+        return OUTCOME_STYLE["geometry_validation"]
+    return (outcome.split(":")[-1][:4], "#9e9e9e")
 
 
 def label_table(fr):
@@ -120,7 +160,7 @@ def rgb_table(results):
     """The numbers behind the RGB check, for every attempt that got that far (see curb_rgb_edges._validate_edge_profile).
     Thresholds: peak >= 2*flank + 0.003, peak - flank >= 0.012, peak near the top >= 0.015, coherent >= 0.67, align >= 0.7."""
     print("\n6. RGB edge numbers per attempt (needs: peak-flank >= 0.012 and peak >= 2*flank+0.003; coherent >= 0.67; align >= 0.7)")
-    print("   site          att  verdict                               peak   flank  contrast  coher  align  rival  offset_px")
+    print("   site          att  verdict                               peak   flank  contrast  coher  align  rival  offset_px  hidden/known  nearer_by_m (tol)")
     for r in results:
         sm = r["candidate_sampling"]
         for k, a in enumerate(r["candidate_attempts"], start=1):
@@ -130,37 +170,155 @@ def rgb_table(results):
             f = lambda key, w=6: ("-" if e.get(key) is None else format(e[key], f".{3}f")).rjust(w)
             print(f"   {sm.get('site_id', '?'):<12} {k:3d}  {str(e.get('reason')):<36} {f('peak_gradient')} {f('flank_gradient')} "
                   f"{f('peak_contrast', 8)} {f('coherent_fraction', 5)} {f('gradient_alignment', 5)} {f('competing_gradient', 5)} "
-                  f"{f('peak_offset_px', 8)}")
+                  f"{f('peak_offset_px', 8)}  {str(e.get('occluded_sample_count', '-')) + '/' + str(e.get('depth_sample_count', '-')):<12}"
+                  + ("" if e.get("occluded_excess_median_m") is None else
+                     f"  {e['occluded_excess_median_m']:.2f} (max {e['occluded_excess_max_m']:.2f}, tol {e['occluded_tolerance_m']:.2f})"))
+    print("   hidden/known = how many of the 17 points along the projected curb top the lidar depth map says are behind something nearer"
+          " (out of those that have a depth reading). The site is called occluded if the CENTRE point is hidden, even when the others are visible.\n"
+          "   nearer_by_m = how much nearer the depth map is than the curb at the hidden points. A few tenths of a metre just over the tolerance"
+          " = grazing-angle artefact of the depth map; metres = a real object in front.")
 
 
-def rgb_picture(fr, results, path):
-    """The photo with the image strip each attempt's edge check looked at: green = accepted, red = rejected."""
+# ----------------------------------------------------------------------------- one row per attempt: CSV, photo table, tally
+def attempt_rows(fr, results):
+    rows = []
+    for r in results:
+        sm = r["candidate_sampling"]
+        for k, a in enumerate(r["candidate_attempts"], start=1):
+            e = a.get("rgb_edge") or {}
+            rows.append(dict(
+                frame=fr["frame"], side=sm.get("requested_side"), site_id=sm.get("site_id"), station_m=sm.get("station_m"),
+                target_depth_m=sm.get("target_depth_m"), camera_depth_m=r.get("camera_depth_m"), attempt=k,
+                outcome=outcome_of(a), initial_cm=a.get("initial_height_cm"), refit_cm=a.get("height_cm"),
+                peak=e.get("peak_gradient"), flank=e.get("flank_gradient"), contrast=e.get("peak_contrast"),
+                coherent=e.get("coherent_fraction"), alignment=e.get("gradient_alignment"), rival=e.get("competing_gradient"),
+                peak_offset_px=e.get("peak_offset_px"), hidden=e.get("occluded_sample_count"), known=e.get("depth_sample_count"),
+                nearer_by_median_m=e.get("occluded_excess_median_m"), _attempt=a, _result=r))
+    return rows
+
+
+def write_rows(rows, path):
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=CSV_FIELDS)
+        w.writeheader()
+        for row in rows:
+            w.writerow({k: row[k] for k in CSV_FIELDS})
+    print(f"sites: {path}")
+
+
+def photo_picture(fr, rows, path):
+    """The photo with EVERY site marked and coloured by its outcome, and a table of all sites underneath.
+    Solid line = the image strip the RGB check measured; dashed = called occluded (never measured);
+    ring = never reached the RGB check (dropped earlier), drawn at the site's anchor on the ground."""
     import matplotlib
     matplotlib.use("Agg")
+    import matplotlib.patheffects as pe
     import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
     img = plt.imread(str(fr["img_path"]))
-    fig, ax = plt.subplots(figsize=(14, 5))
+    n = len(rows)
+    table_h = 0.16 * (n + 5)
+    fig = plt.figure(figsize=(14, 5.0 + table_h))
+    gs = fig.add_gridspec(2, 1, height_ratios=[5.0, max(table_h, 0.5)], hspace=0.03)
+    ax, tx = fig.add_subplot(gs[0]), fig.add_subplot(gs[1])
     ax.imshow(img)
-    seen = set()
-    for r in results:
-        side = r["candidate_sampling"].get("requested_side")
-        for a in r["candidate_attempts"]:
-            e = a.get("rgb_edge") or {}
-            uv = np.asarray(e.get("image_support_uv", []), float).reshape(-1, 2)
-            if not len(uv):
-                continue
-            ok = a.get("decision") == "accepted"
-            ax.plot(uv[:, 0], uv[:, 1], "-", c="lime" if ok else "red", lw=2)
-            if (side, ok) not in seen:
-                seen.add((side, ok))
+
+    sem = fr["cloud"]["semantic"][fr["idx"]]
+    xyz = np.asarray(fr["cloud"]["xyz"])[fr["idx"]]
+    ground_z = float(np.median(xyz[sem == sp.ROAD_ID, 2])) if (sem == sp.ROAD_ID).any() else 0.0
+    outline = [pe.withStroke(linewidth=2, foreground="black")]
+    for row in rows:
+        a = row["_attempt"]
+        code, col = style_of(row["outcome"])
+        e = a.get("rgb_edge") or {}
+        tag = f"{row['side'][0].upper()}{row['target_depth_m']:.0f} {code}"
+        uv = np.asarray(e.get("image_support_uv", []), float).reshape(-1, 2)
+        top = np.asarray(e.get("projected_top_uv", []), float).reshape(-1, 2)
+        if len(uv):
+            ax.plot(uv[:, 0], uv[:, 1], "-", c=col, lw=2.2, path_effects=outline)
             c = uv.mean(axis=0)
-            ax.text(c[0], c[1] - 6, f"{side[0].upper()}{r['candidate_sampling']['target_depth_m']:.0f}", color="yellow", fontsize=7)
-    ax.set_title(f"frame {fr['frame']}: image strips of the RGB check (green accepted, red rejected; L/R + target depth)")
+        elif len(top) and e.get("reason") == "occluded_edge":
+            ax.plot(top[:, 0], top[:, 1], "--", c=col, lw=2.2, path_effects=outline)
+            c = top.mean(axis=0)
+        elif a.get("anchor_xy") is not None:
+            p, _, ok = curb_rgb_edges.project_world_points(np.array([[*a["anchor_xy"], ground_z]]), fr["cam_to_world"],
+                                                           fr["proj_matrix"])
+            if not ok[0]:
+                continue
+            c = p[0]
+            ax.scatter([c[0]], [c[1]], s=55, facecolors="none", edgecolors=col, linewidths=2)
+        else:
+            continue
+        ax.text(c[0], c[1] - 7, tag, color=col, fontsize=6.5, ha="center", path_effects=outline)
+    counts = Counter(row["outcome"] for row in rows)
+    handles = [Line2D([0], [0], color=style_of(o)[1], lw=3, label=f"{style_of(o)[0]:<4} {o}  ({counts[o]})")
+               for o in sorted(counts, key=lambda o: (o != "accepted", -counts[o]))]
+    ax.legend(handles=handles, loc="upper right", fontsize=6.5, framealpha=0.85, prop=dict(family="monospace", size=6.5))
     ax.set_xlim(0, img.shape[1])
     ax.set_ylim(img.shape[0], 0)
-    fig.tight_layout()
-    fig.savefig(path, dpi=130)
-    print(f"picture: {path}")
+    ax.set_xticks([])
+    ax.set_yticks([])
+
+    sides = {s: [r for r in rows if r["side"] == s] for s in ("left", "right")}
+    summary = "   ".join(f"{s}: {sum(r['outcome'] == 'accepted' for r in v)}/{len(v)} accepted" for s, v in sides.items())
+    ax.set_title(f"frame {fr['frame']}   {summary}   (label = side + depth m + outcome code)", fontsize=9)
+    tx.axis("off")
+    tx.set_xlim(0, 1)
+    tx.set_ylim(n + 2, 0)
+    mono = dict(family="monospace", fontsize=6.5, va="center")
+    tx.text(0.008, 0.6, f"{'S':<3}{'depth':>5}  {'step':>5}  {'outcome':<56}{'peak':>5} {'flank':>5} {'contr':>5} {'rival':>5}  hid/known", **mono)
+    ordered = sorted(rows, key=lambda r: (r["side"] != "left", r["target_depth_m"]))
+    for i, row in enumerate(ordered, start=1):
+        code, col = style_of(row["outcome"])
+        f = lambda key: "    -" if row[key] is None else f"{row[key]:5.3f}"
+        step = "    -" if row["initial_cm"] is None else f"{row['initial_cm']:5.1f}"
+        hid = "" if row["hidden"] is None else f"{row['hidden']}/{row['known']}"
+        tx.scatter([0.002], [i + 0.6], s=22, c=col, edgecolors="k", linewidths=0.4, marker="s")
+        tx.text(0.008, i + 0.6, f"{row['side'][0].upper()}  {row['target_depth_m']:5.1f}  {step}  {row['outcome']:<56}"
+                                f"{f('peak')} {f('flank')} {f('contrast')} {f('rival')}  {hid}", **mono)
+    fig.savefig(path, dpi=110, bbox_inches="tight")
+    plt.close(fig)
+    print(f"photo: {path}")
+
+
+def tally(folder):
+    """Add up the outcomes in every sites_frame*.csv of the folder, by side; the second table keeps only attempts whose
+    lidar-only height is a clear step, so it shows what removes REAL curbs."""
+    files = sorted(Path(folder).glob("sites_frame*.csv"))
+    if not files:
+        return
+    rows = []
+    for f in files:
+        with open(f, newline="") as fh:
+            rows += list(csv.DictReader(fh))
+
+    def num(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return None
+    out = []
+    print(f"\nOUTCOMES over {len(files)} frame file(s) in {folder}")
+    for title, keep in (("all attempts", lambda r: True),
+                        (f"only attempts with a clear lidar step (>= {CLEAR_STEP_CM:g} cm)",
+                         lambda r: (num(r["initial_cm"]) or 0) >= CLEAR_STEP_CM)):
+        sub = [r for r in rows if keep(r)]
+        print(f"\n  {title}: {len(sub)}")
+        for side in ("left", "right", "both"):
+            mine = [r for r in sub if side == "both" or r["side"] == side]
+            if not mine:
+                continue
+            acc = sum(r["outcome"] == "accepted" for r in mine)
+            print(f"   {side}: {acc}/{len(mine)} accepted ({100 * acc / len(mine):.0f}%)")
+            for o, c in Counter(r["outcome"] for r in mine if r["outcome"] != "accepted").most_common():
+                print(f"      {c:4d}  {o}")
+            out += [dict(subset=title, side=side, outcome=o, n=c) for o, c in Counter(r["outcome"] for r in mine).most_common()]
+    path = Path(folder) / "reason_tally.csv"
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["subset", "side", "outcome", "n"])
+        w.writeheader()
+        w.writerows(out)
+    print(f"\ntally: {path}")
 
 
 def picture(fr, results, edge, cx, path, lo, hi):
@@ -205,10 +363,11 @@ def picture(fr, results, edge, cx, path, lo, hi):
     ax.set_title(f"frame {fr['frame']}")
     fig.tight_layout()
     fig.savefig(path, dpi=130)
-    print(f"\npicture: {path}")
+    plt.close(fig)
+    print(f"\ntop-down: {path}")
 
 
-def diagnose(fr, fit_kwargs, spacing, path, offset=0.0, png=None, bands=0, band_candidates=1):
+def diagnose(fr, fit_kwargs, spacing, path, offset=0.0, outdir=None, bands=0, band_candidates=1):
     lo = 3.0 if fit_kwargs["min_depth_m"] is None else fit_kwargs["min_depth_m"]
     hi = 20.0 if fit_kwargs["max_depth_m"] is None else fit_kwargs["max_depth_m"]
     print(f"frame {fr['frame']}: {len(fr['z'])} visible points, depth {fr['z'].min():.1f}-{fr['z'].max():.1f} m")
@@ -231,13 +390,17 @@ def diagnose(fr, fit_kwargs, spacing, path, offset=0.0, png=None, bands=0, band_
     spacing_table(results, "7. real spacing of the saved slices" + (" (with --refine-curb)" if fit_kwargs["refine_curb"] else ""), spacing)
     if geo_results is not None:
         spacing_table(geo_results, "8. real spacing of the slices WITHOUT refinement (geometry only)", spacing)
-    if png:
-        picture(fr, results, edge, cx, png, lo, hi)
-        if fit_kwargs["refine_curb"]:
-            try:
-                rgb_picture(fr, results, Path(png).with_name(Path(png).stem + "_rgb.png"))
-            except Exception as exc:
-                print(f"(no RGB picture: {type(exc).__name__}: {exc})")
+    if outdir:
+        outdir = Path(outdir)
+        outdir.mkdir(parents=True, exist_ok=True)
+        stem = f"frame_{int(fr['frame']):04d}"
+        rows = attempt_rows(fr, results)
+        write_rows(rows, outdir / f"sites_frame{int(fr['frame']):04d}.csv")
+        try:
+            photo_picture(fr, rows, outdir / f"{stem}_photo.png")
+        except Exception as exc:
+            print(f"(no photo: {type(exc).__name__}: {exc})")
+        picture(fr, results, edge, cx, outdir / f"{stem}_topdown.png", lo, hi)
     return results
 
 
@@ -251,18 +414,20 @@ def main(argv=None):
     ap.add_argument("--spacing", type=float, default=2.0, help="metres between stations along each curb")
     ap.add_argument("--spacing-offset", type=float, default=0.0)
     ap.add_argument("--bands", type=int, default=0, help="also run the old depth-band method with N bands, 1 candidate each (default: skip)")
-    ap.add_argument("--png", type=Path, default=None, help="default ../outputs/diagnose_frame<N>.png")
+    ap.add_argument("--out-dir", type=Path, default=None,
+                    help="one folder for all pictures and CSVs (default ../outputs/diagnose). Use a new folder per setting "
+                         "(spacing, half-width, ...) because the tally adds up every frame file in the folder")
     sp.add_fitting_arguments(ap)
     a = ap.parse_args(argv)
     fit_kwargs = sp.fitting_kwargs(a)
-    print(f"diagnose_even_spacing: frames {a.frames}, root {a.root}, seq {a.seq}, spacing {a.spacing} m", flush=True)
+    outdir = a.out_dir or Path.cwd().parent / "outputs" / "diagnose"
+    print(f"diagnose_even_spacing: frames {a.frames}, root {a.root}, seq {a.seq}, spacing {a.spacing} m, out {outdir}", flush=True)
     path = positions.drive_path(data_loader.load_cam0_to_world(a.root, a.seq))
     for frame in a.frames:
         print(f"loading frame {frame} ...", flush=True)
         fr = sp.load_frame(a.root, a.seq, a.split, a.cam, frame)
-        png = a.png or Path.cwd().parent / "outputs" / f"diagnose_frame{frame}.png"
-        png.parent.mkdir(parents=True, exist_ok=True)
-        diagnose(fr, fit_kwargs, a.spacing, path, a.spacing_offset, png, a.bands)
+        diagnose(fr, fit_kwargs, a.spacing, path, a.spacing_offset, outdir, a.bands)
+    tally(outdir)
 
 
 if __name__ == "__main__":
