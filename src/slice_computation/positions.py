@@ -1,12 +1,19 @@
 """
-Stage 2 - where slices go: which camera-depth bands to measure, and which anchors to try in each.
+Stage 2 - where slices go.
 
+Default (the original method): n depth bands between the 10th and 90th percentile of the ground depth,
+one slice per band, first accepted candidate wins:
     ground_visible, in_range, eligible = classify_ground(fr, road_id, sidewalk_id, min_depth_m, max_depth_m)
-    targets = depth_targets(fr["z"], eligible, n)           # n camera depths spread over the road/sidewalk points
-    site = band_site(fr, i, target, ...)                    # one band: its points and the candidate anchors
+    targets = depth_targets(fr["z"], eligible, n)
+    site = band_site(fr, i, target, ...)
 
-Optional, instead of depth bands: sites at world-fixed stations along each curb (see "even spacing" below):
-    sites = even_spacing_sites(fr, drive_path(poses), spacing=2.0)
+Even spacing (PR #2; run_slices(spacing_m=..., path=...), compute_slices.py --spacing):
+    path = drive_path(data_loader.load_cam0_to_world(root, seq))           # once per drive
+    sites = even_spacing_sites(fr, path, spacing=2.0, min_depth=3, max_depth=20)
+The street is split first: every boundary point gets a station (distance driven along the car's path) and a
+signed sideways offset from the path (+ = left curb, - = right curb). Each side has a curb line, and a site sits
+on it at every world-fixed station offset + k * spacing, the same in every photo of the drive. The depth limits
+only decide which stations a photo can measure. One anchor per site, no fallbacks.
 
 A "site" is a place to measure one slice:
     dict(band, depth_cloud, anchors, sampling)
@@ -16,7 +23,6 @@ A "site" is a place to measure one slice:
         sampling     how the anchors were proposed (saved in the candidates report)
 """
 import numpy as np
-
 import analyze_boundary
 from slice_computation.points import ROAD_ID, SIDEWALK_ID
 
@@ -68,10 +74,7 @@ def band_site(fr, i, target, ground_visible, in_range, fit_config, road_id, side
     return dict(band=band, depth_cloud=depth_cloud, anchors=anchors, sampling=sampling)
 
 
-
-# ----------------------------------------------------------------------------- even spacing
-# Sites every `spacing` m along each curb, at stations (distance driven along the drive) that are the same in
-# every photo of the drive, so neighbouring photos measure the same curb places. Opt-in: run_slices(spacing_m=...).
+# ----------------------------------------------------------------------------- even spacing (PR #2)
 def drive_path(poses):
     """The car's path for the whole drive, from data_loader.load_cam0_to_world(root, seq).
 
@@ -115,13 +118,12 @@ def _station_offset(p, near, tree):
 def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_depth=20.0, bin_len=0.5,
                        min_bin_pts=3, edge_radius=0.3, snap_radius=0.5, max_road_pts=200_000, seed=0,
                        band_halfwidth=2.0, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID):
-    """Sites every `spacing` m along each curb, at world-fixed positions.
+    """Sites every `spacing` m along each curb, at world-fixed positions (PR #2's even_spacing).
 
     1. Boundary points: visible road points within `edge_radius` m of a visible sidewalk point,
        between `min_depth` and `max_depth` m in front of the camera.
     2. Each boundary point gets a station (distance along the car's path, from drive_path) and a
-       sideways offset; offset > 0 = left curb, < 0 = right curb (left / right of the driving
-       direction, which is left / right in the photo).
+       sideways offset; offset > 0 = left curb, < 0 = right curb (left / right of the driving direction).
     3. Curb line per side: the median offset in each `bin_len` m of station; bins that jump more
        than 0.5 m from their neighbours (a side street, an island) are dropped.
     4. Sites at stations offset, offset + spacing, offset + 2 * spacing, ... (the same stations in
@@ -138,7 +140,7 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
 
     cloud, idx, z = fr["cloud"], fr["idx"], fr["z"]
     sem = cloud["semantic"][idx]
-    xy = cloud["xyz"][idx, :2]
+    xy = np.asarray(cloud["xyz"])[idx, :2]
     ground = np.isin(sem, [road_id, sidewalk_id])
     in_range = (z >= min_depth) & (z <= max_depth)
 
@@ -157,8 +159,8 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
     tree = cKDTree(near["xy"])
     station, lateral = _station_offset(edge_xy, near, tree)
 
-    cam_pos, cam_fwd = fr["cam_to_world"][:3, 3], fr["cam_to_world"][:3, 2]
-    ground_z = np.median(cloud["xyz"][idx[road], 2])     # for the anchors' depth only
+    cam_pos, cam_fwd = np.asarray(fr["cam_to_world"])[:3, 3], np.asarray(fr["cam_to_world"])[:3, 2]
+    ground_z = np.median(np.asarray(cloud["xyz"])[idx[road], 2])     # for the anchors' depth only
     sites = []
     for side_name, on_side in (("left", lateral > 0), ("right", lateral < 0)):
         st, lat, pxy = station[on_side], lateral[on_side], edge_xy[on_side]
@@ -197,10 +199,12 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
             if not min_depth <= depth <= max_depth:          # the depth limits apply to the slice itself
                 continue
             band = ground & (np.abs(z - depth) <= band_halfwidth)
-            sampling = dict(method="even_spacing", spacing_m=float(spacing), offset_m=float(offset),
-                            station_m=float(s_k), world_side=side_name, site_id=f"{side_name}_{s_k:.1f}",
-                            selection_policy="world_fixed_stations")
+            site_id = f"{side_name}_{s_k:.1f}"
+            sampling = dict(method="even_spacing", selection_policy="world_fixed_stations", site_id=site_id,
+                            requested_side=side_name, world_side=side_name, station_m=float(s_k),
+                            target_depth_m=depth, spacing_m=float(spacing), offset_m=float(offset),
+                            budget=1, proposed=1)
             sites.append(dict(band=band, depth_cloud={k: val[idx[band]] for k, val in cloud.items()},
                               anchors=anchor[None, :], sampling=sampling,
-                              id=sampling["site_id"], side=side_name, station=float(s_k), depth=depth))
+                              id=site_id, side=side_name, station=float(s_k), depth=depth))
     return sites

@@ -66,16 +66,17 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
     its sole supported value and is recorded in saved metadata.
 
     spacing_m (with path=positions.drive_path(poses)) replaces the depth bands by sites every spacing_m
-    along each curb, at stations that are the same in every photo of the drive (spacing_offset_m shifts
-    them). Each site has the one anchor on the curb line and no fallback candidates; n and candidate_num
-    are not used. Needs min/max depth (3 and 20 m if not given). Without spacing_m nothing changes.
+    along each curb, left and right, at stations that are the same in every photo of the drive
+    (spacing_offset_m shifts them); the depth limits (3 and 20 m if not given) only decide which stations a
+    photo measures. Each site has the one anchor on the curb line and no fallback; n, candidate_num and the
+    seed are not used. Without spacing_m nothing changes.
 
     Each entry: depth/target_depth (band target), camera_depth_m (actual fit or None),
     height_cm, sidewalk_slope, fit, result (estimator output or None),
     anchor, side ("left"/"right"/None), cloud_idx (indices into fr["cloud"] of the slice's points),
     band (boolean mask over the visible points), fit_config (effective dimensions/mode).
     """
-    if isinstance(n, (bool, np.bool_)) or not isinstance(n, (int, np.integer)) or n < 1:
+    if spacing_m is None and (isinstance(n, (bool, np.bool_)) or not isinstance(n, (int, np.integer)) or n < 1):
         raise ValueError("n must be a positive integer number of depth targets")
     fit_config = dict(band_halfwidth=float(band_halfwidth), window_width=float(window_width),
                       slice_half_width_m=float(slice_half_width_m),
@@ -85,6 +86,9 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
                       min_depth_m=None if min_depth_m is None else float(min_depth_m),
                       max_depth_m=None if max_depth_m is None else float(max_depth_m),
                       refine_curb=bool(refine_curb), validation_mode=validation_mode)
+    if spacing_m is not None:                       # even spacing: the depth limits are the only range control
+        fit_config["min_depth_m"] = 3.0 if fit_config["min_depth_m"] is None else fit_config["min_depth_m"]
+        fit_config["max_depth_m"] = 20.0 if fit_config["max_depth_m"] is None else fit_config["max_depth_m"]
     _validate_fitting_kwargs(fit_config)
     even = spacing_m is not None
     if even and (path is None or not spacing_m > 0):
@@ -100,8 +104,7 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
         return []
     if even:
         sites = positions.even_spacing_sites(
-            fr, path, spacing=spacing_m, offset=spacing_offset_m,
-            min_depth=3.0 if minimum is None else minimum, max_depth=20.0 if maximum is None else maximum,
+            fr, path, spacing=spacing_m, offset=spacing_offset_m, min_depth=minimum, max_depth=maximum,
             band_halfwidth=fit_config["band_halfwidth"], road_id=road_id, sidewalk_id=sidewalk_id)
         target_depths = [site["depth"] for site in sites]
     else:
