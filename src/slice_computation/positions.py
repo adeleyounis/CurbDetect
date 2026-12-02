@@ -117,7 +117,7 @@ def _station_offset(p, near, tree):
 
 def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_depth=20.0, bin_len=0.5,
                        min_bin_pts=3, edge_radius=0.3, snap_radius=0.5, max_road_pts=200_000, seed=0,
-                       band_halfwidth=2.0, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID):
+                       band_halfwidth=2.0, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, report=None):
     """Sites every `spacing` m along each curb, at world-fixed positions (PR #2's even_spacing).
 
     1. Boundary points: visible road points within `edge_radius` m of a visible sidewalk point,
@@ -135,6 +135,9 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
     anchor as the only candidate, plus dict(id, side, station, depth) for the record:
     id = "left_38.0" (side and station in m), depth = the anchor's distance in front of the camera,
     band = visible road / sidewalk points within +-band_halfwidth m of that depth (as in the depth bands).
+
+    If `report` is a dict it is filled (measurement only) with, per side, how many boundary points / station bins there
+    were and how many stations were skipped for which reason, or a note saying why the side gave no sites at all.
     """
     from scipy.spatial import cKDTree
 
@@ -146,13 +149,19 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
 
     road = np.flatnonzero((sem == road_id) & in_range)
     side = np.flatnonzero(sem == sidewalk_id)
+    if report is not None:
+        report.clear()
     if not len(road) or not len(side):
+        if report is not None:
+            report["_early"] = f"no road points ({len(road)}) or no sidewalk points ({len(side)}) in range"
         return []
     if len(road) > max_road_pts:
         road = np.random.default_rng(seed).choice(road, max_road_pts, replace=False)
     dist, _ = cKDTree(xy[side]).query(xy[road], distance_upper_bound=edge_radius)
     edge_xy = xy[road[np.isfinite(dist)]]
     if len(edge_xy) < min_bin_pts:
+        if report is not None:
+            report["_early"] = "fewer than 3 boundary points (road within edge_radius of sidewalk) in range"
         return []
 
     near = _path_near(path, fr["frame"])
@@ -164,7 +173,11 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
     sites = []
     for side_name, on_side in (("left", lateral > 0), ("right", lateral < 0)):
         st, lat, pxy = station[on_side], lateral[on_side], edge_xy[on_side]
+        rep = dict(boundary_points=int(len(st)), note="")
+        if report is not None:
+            report[side_name] = rep
         if len(st) < min_bin_pts:
+            rep["note"] = "fewer than 3 boundary points on this side"
             continue
         # curb line: median sideways offset per station bin
         b = np.floor(st / bin_len).astype(np.int64)
@@ -172,21 +185,28 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
         med = np.array([np.median(lat[inv == i]) for i in range(len(bins))])
         ok = counts >= min_bin_pts
         bins, med = bins[ok], med[ok]
+        rep["station_bins"] = int(len(bins))
         if len(bins) < 3:
+            rep["note"] = "fewer than 3 station bins with >= 3 boundary points each"
             continue
         # drop bins far from the local median (5 bins), i.e. not on this curb
         smooth = np.array([np.median(med[max(i - 2, 0):i + 3]) for i in range(len(med))])
         keep = np.abs(med - smooth) <= 0.5
         centres, med = (bins[keep] + 0.5) * bin_len, med[keep]
+        rep["bins_kept"] = int(len(centres))
         if len(centres) < 2:
+            rep["note"] = "curb-line bins were dropped as jumping off the local median"
             continue
         edge_tree = cKDTree(pxy)
 
         first = np.ceil((centres[0] - offset) / spacing)
         last = np.floor((centres[-1] - offset) / spacing)
+        rep.update(stations=0, no_curb_line=0, no_boundary_near=0, outside_depth=0, sites=0)
         for k in np.arange(first, last + 1):
             s_k = offset + k * spacing
+            rep["stations"] += 1
             if np.min(np.abs(centres - s_k)) > bin_len:        # no curb line here (gap)
+                rep["no_curb_line"] += 1
                 continue
             lat_k = np.interp(s_k, centres, med)
             q = np.array([np.interp(s_k, near["s"], near["xy"][:, 0]), np.interp(s_k, near["s"], near["xy"][:, 1])])
@@ -194,10 +214,13 @@ def even_spacing_sites(fr, path, spacing=2.0, offset=0.0, min_depth=3.0, max_dep
             t = near["t"][j]
             anchor = q + lat_k * np.array([-t[1], t[0]])      # left normal of the driving direction
             if edge_tree.query(anchor)[0] > snap_radius:       # no boundary point near: skip
+                rep["no_boundary_near"] += 1
                 continue
             depth = float((np.r_[anchor, ground_z] - cam_pos) @ cam_fwd)
             if not min_depth <= depth <= max_depth:          # the depth limits apply to the slice itself
+                rep["outside_depth"] += 1
                 continue
+            rep["sites"] += 1
             band = ground & (np.abs(z - depth) <= band_halfwidth)
             site_id = f"{side_name}_{s_k:.1f}"
             sampling = dict(method="even_spacing", selection_policy="world_fixed_stations", site_id=site_id,

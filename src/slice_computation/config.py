@@ -8,6 +8,7 @@ Stage 0 - settings: the fitting options shared by the compute/check tools, and t
 import numpy as np
 
 import analyze_boundary
+import curb_rgb_edges
 
 BALANCED_ACCEPTANCE_POLICY = "geometry_and_rgb_balanced_v3"
 DEFAULT_ACROSS_HALF_WIDTH_M = 3.0
@@ -37,6 +38,27 @@ def add_fitting_arguments(parser):
                         help="refit interior road/sidewalk surfaces, validate the RGB boundary, and reject "
                              "unsupported candidates using balanced validation; may make a small height "
                              "correction (default: off)")
+    rgb = parser.add_argument_group(
+        "RGB check thresholds (only with --refine-curb; the defaults are the values used so far)",
+        "Relaxing them accepts more slices. With non-default values every attempt also records what the default rules "
+        "would have decided, so rescued slices can be found and audited afterwards.")
+    d = curb_rgb_edges.DEFAULT_RGB_RULES
+    rgb.add_argument("--rgb-rival-frac", type=float, default=None,
+                     help=f"ambiguous_parallel_edges: reject when another edge is at least this fraction of the top edge's "
+                          f"strength (default {d['rival_frac']}; 1.0 = reject only rivals as strong as the top edge)")
+    rgb.add_argument("--rgb-rival-floor", type=float, default=None,
+                     help=f"ambiguous_parallel_edges: ... and at least this strong in absolute terms (default {d['rival_floor']})")
+    rgb.add_argument("--rgb-rival-min-offset", type=float, default=None,
+                     help=f"ambiguous_parallel_edges: edges closer than this many px to the top edge are not rivals (default {d['rival_min_offset']})")
+    rgb.add_argument("--rgb-rival-corridor", type=float, default=None,
+                     help=f"ambiguous_parallel_edges: px around the predicted curb base ignored as rivals (default {d['rival_corridor_px']}; "
+                          f"larger = ignore more of the curb's own base edge)")
+    rgb.add_argument("--rgb-contrast", type=float, default=None,
+                     help=f"no_local_edge_contrast: required peak minus flank gradient (default {d['contrast']})")
+    rgb.add_argument("--rgb-ratio", type=float, default=None,
+                     help=f"no_local_edge_contrast: required peak / flank ratio (default {d['ratio']})")
+    rgb.add_argument("--rgb-ratio-add", type=float, default=None,
+                     help=f"no_local_edge_contrast: constant added in 'peak >= ratio * flank + this' (default {d['ratio_add']})")
     # Existing compute/check entry points read this field; it is fixed metadata,
     # not a command-line selector. This preserves their local settings/defaults.
     parser.set_defaults(validation_mode="balanced")
@@ -75,6 +97,11 @@ def fitting_kwargs(args):
                   min_depth_m=args.min_depth, max_depth_m=args.max_depth,
                   refine_curb=args.refine_curb, validation_mode="balanced")
     _validate_fitting_kwargs(config)
+    curb_rgb_edges.configure_rules(
+        rival_frac=getattr(args, "rgb_rival_frac", None), rival_floor=getattr(args, "rgb_rival_floor", None),
+        rival_min_offset=getattr(args, "rgb_rival_min_offset", None),
+        rival_corridor_px=getattr(args, "rgb_rival_corridor", None), contrast=getattr(args, "rgb_contrast", None),
+        ratio=getattr(args, "rgb_ratio", None), ratio_add=getattr(args, "rgb_ratio_add", None))
     return config
 
 
