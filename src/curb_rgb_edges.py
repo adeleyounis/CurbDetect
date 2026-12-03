@@ -19,6 +19,34 @@ VALIDATION_METHOD = "normal_gradient_profile_balanced_v1"
 BALANCED_VALIDATION_METHOD = VALIDATION_METHOD  # Compatibility name for saved-policy consumers.
 
 
+# Thresholds of the profile check. The defaults are the values used for every earlier run; configure_rules() can relax them
+# (command-line --rgb-* options). When they differ from the defaults each attempt also records what the default rules say.
+DEFAULT_RGB_RULES = dict(
+    contrast=0.012,            # peak - flank must be at least this ...
+    ratio=2.0, ratio_add=0.003,  # ... and peak >= ratio * flank + ratio_add   (both together = "no_local_edge_contrast")
+    rival_frac=0.65,           # a rival edge >= max(rival_floor, rival_frac * peak) makes the top ambiguous
+    rival_floor=0.015,
+    rival_min_offset=2.5,      # rivals closer than this many px to the peak are the same edge, not a rival
+    rival_corridor_px=1.5,     # px around the predicted curb base that are ignored when looking for rivals
+)
+RGB_RULES = dict(DEFAULT_RGB_RULES)
+
+
+def configure_rules(**changes):
+    """Override thresholds for this process (None = keep the current value). Returns the rules now in force."""
+    unknown = set(changes) - set(DEFAULT_RGB_RULES)
+    if unknown:
+        raise ValueError(f"unknown RGB rule(s): {sorted(unknown)}")
+    for key, value in changes.items():
+        if value is not None:
+            RGB_RULES[key] = float(value)
+    return dict(RGB_RULES)
+
+
+def rules_are_default():
+    return RGB_RULES == DEFAULT_RGB_RULES
+
+
 def _require_balanced(validation_mode):
     if validation_mode != "balanced":
         raise ValueError("Only balanced RGB validation is supported; validation_mode must be 'balanced'")
@@ -85,7 +113,7 @@ def project_world_points(xyz, cam_to_world, proj_matrix):
     return uv, depth, valid
 
 
-def _edge_samples(context, uv, depth, valid, *, validation_mode="balanced"):
+def _edge_samples(context, uv, depth, valid, *, validation_mode="balanced", stats=None):
     """Sample distinct image locations, with explicit visibility/support scope.
 
     A physical strip shorter than 4px supplies only a local
@@ -107,6 +135,9 @@ def _edge_samples(context, uv, depth, valid, *, validation_mode="balanced"):
         known = np.isfinite(observed)
         hidden = known & (depth[indices] > observed + np.maximum(0.15, 0.01 * depth[indices]))
         known_count, occluded_count = int(known.sum()), int(hidden.sum())
+        if stats is not None:     # measurement only: how much nearer the depth map is than the curb, per hidden point
+            stats["hidden_excess_m"] = (depth[indices][hidden] - observed[hidden]).tolist()
+            stats["hidden_tolerance_m"] = np.maximum(0.15, 0.01 * depth[indices][hidden]).tolist()
         valid[indices[hidden]] = False
     center_index = len(uv) // 2
     if not valid[center_index]:
@@ -153,7 +184,7 @@ def _edge_samples(context, uv, depth, valid, *, validation_mode="balanced"):
                 distinct_pixel_count=int(len(np.unique(np.rint(visible_uv).astype(int), axis=0)))), known_count, occluded_count
 
 
-def _validate_edge_profile(context, sample, bottom_uv, *, validation_mode="balanced"):
+def _validate_edge_profile(context, sample, bottom_uv, *, validation_mode="balanced", rules=None):
     """Require a coherent local gradient peak at the projected top, not a slope.
 
     Image-normal offsets are only an evidence profile, never converted directly
@@ -161,6 +192,7 @@ def _validate_edge_profile(context, sample, bottom_uv, *, validation_mode="balan
     checks; other nearby parallel edges make the evidence ambiguous.
     """
     _require_balanced(validation_mode)
+    R = RGB_RULES if rules is None else rules
     minimum_samples = 4
     coherence_threshold = 2 / 3
     offsets = np.arange(-7.0, 7.01, 0.5)
@@ -238,14 +270,14 @@ def _validate_edge_profile(context, sample, bottom_uv, *, validation_mode="balan
     flank_level = float(np.median(strengths[flank]))
     peak_contrast = peak - flank_level
     evidence.update(peak_contrast=peak_contrast, flank_gradient=flank_level)
-    if peak_contrast < 0.012 or peak < 2.0 * flank_level + 0.003:
+    if peak_contrast < R["contrast"] or peak < R["ratio"] * flank_level + R["ratio_add"]:
         return verdict("rejected", "no_local_edge_contrast")
 
     # Rival parallel edges are checked even when no metric correction is allowed.
-    competing = (np.abs(offsets - peak_offset) >= 2.5) & ~bottom_corridor
+    competing = (np.abs(offsets - peak_offset) >= R["rival_min_offset"]) & (np.abs(offsets - bottom_offset) > R["rival_corridor_px"])
     rival = float(np.max(strengths[competing])) if competing.any() else 0.0
     evidence["competing_gradient"] = rival
-    if rival >= max(0.015, 0.65 * peak):
+    if rival >= max(R["rival_floor"], R["rival_frac"] * peak):
         return verdict("rejected", "ambiguous_parallel_edges")
 
     # The contrast must repeat along the edge, rather than occur at a few pixels.
@@ -342,12 +374,17 @@ def refine_top_edge(res, rgb_context, cam_to_world, proj_matrix, *, validation_m
     try:
         original_uv, original_depth, original_valid = project_height(top_z)
         base_uv, _, base_valid = project_height(bottom_z)
+        occlusion_stats = {}
         original, known, hidden = _edge_samples(rgb_context, original_uv,
                                                original_depth, original_valid,
-                                               validation_mode=validation_mode)
+                                               validation_mode=validation_mode, stats=occlusion_stats)
     except (ValueError, TypeError, np.linalg.LinAlgError):
         return finish("unverified", "invalid_projection")
     diagnostics.update(depth_sample_count=known, occluded_sample_count=hidden)
+    if occlusion_stats.get("hidden_excess_m"):
+        excess = np.asarray(occlusion_stats["hidden_excess_m"], float)
+        diagnostics.update(occluded_excess_median_m=float(np.median(excess)), occluded_excess_max_m=float(excess.max()),
+                           occluded_tolerance_m=float(np.median(occlusion_stats["hidden_tolerance_m"])))
     if original_valid.all():
         diagnostics["projected_top_uv"] = original_uv.tolist()
     if original is None:
@@ -369,6 +406,10 @@ def refine_top_edge(res, rgb_context, cam_to_world, proj_matrix, *, validation_m
 
     validation = _validate_edge_profile(rgb_context, original, base_uv, validation_mode=validation_mode)
     diagnostics.update({k: v for k, v in validation.items() if k not in ("decision", "reason")})
+    if not rules_are_default():       # provenance: the rules used, and what the default rules would have said
+        strict = _validate_edge_profile(rgb_context, original, base_uv, validation_mode=validation_mode,
+                                        rules=DEFAULT_RGB_RULES)
+        diagnostics.update(rgb_rules=dict(RGB_RULES), strict_decision=strict["decision"], strict_reason=strict["reason"])
     diagnostics["original_gradient"] = float(original["score"])
     diagnostics["assessed_height_delta_m"] = 0.0
     if validation["decision"] == "accepted":
