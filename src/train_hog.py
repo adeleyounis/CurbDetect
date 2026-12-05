@@ -13,7 +13,7 @@ from skimage.feature import hog
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-from sklearn.decomposition import PCA
+from sklearn.kernel_ridge import KernelRidge
 
 
 # ============================================================
@@ -329,14 +329,6 @@ def main():
         "--out", type=Path, required=True
     )
 
-    ap.add_argument(
-        "--pca-components",
-        type=int,
-        nargs="+",
-        default=None,
-        help="Number of PCA components to evaluate",
-    )
-
     args = ap.parse_args()
 
     if (
@@ -384,98 +376,49 @@ def main():
     # Normalize weights to keep alpha comparable.
     weight = w / w.mean()
 
-  
     trials = []
     best = None
+    
+    for alpha in args.alphas:
 
-    components = args.pca_components or [None]
+        steps = [StandardScaler()]
 
-    for n_components in components:
+        steps.append(Ridge(alpha=alpha))
 
-        if n_components is not None:
-            max_components = min(X.shape[0] - 1, X.shape[1])
+        model = make_pipeline(*steps)
 
-            if not 1 <= n_components <= max_components:
-                raise ValueError(
-                    f"PCA components must be between "
-                    f"1 and {max_components}"
-                )
+        model.fit(
+            X,
+            y,
+            standardscaler__sample_weight=weight,
+            ridge__sample_weight=weight,
+        )
 
-        for alpha in args.alphas:
+        predictions = model.predict(Xv)
 
-            steps = [StandardScaler()]
-
-            if n_components is not None:
-                steps.append(
-                    PCA(
-                        n_components=n_components,
-                        svd_solver="randomized",
-                        random_state=0,
-                        whiten=False,
-                    )
-                )
-
-            steps.append(Ridge(alpha=alpha))
-
-            model = make_pipeline(*steps)
-
-            model.fit(
-                X,
-                y,
-                standardscaler__sample_weight=weight,
-                ridge__sample_weight=weight,
+        mae = float(
+            np.average(
+                abs(predictions - yv),
+                weights=wv,
             )
+        )
 
-            predictions = model.predict(Xv)
+        trials.append({
+            "alpha": alpha,
+            "weighted_val_mae_cm": mae,
+        })
 
-            mae = float(
-                np.average(
-                    abs(predictions - yv),
-                    weights=wv,
-                )
-            )
+        print(
+            f"alpha={alpha:<10g} "
+            f"weighted validation MAE={mae:.3f} cm"
+        )
 
-            explained_variance = None
+        if best is None or mae < best[0]:                
+            best = (mae, alpha, model)
 
-            if n_components is not None:
-                explained_variance = float(
-                    model.named_steps[
-                        "pca"
-                    ].explained_variance_ratio_.sum()
-                )
+    _, alpha, model = best
 
-            trials.append({
-                "pca_components": n_components,
-                "alpha": alpha,
-                "weighted_val_mae_cm": mae,
-                "explained_variance": explained_variance,
-            })
-
-            print(
-                f"PCA={str(n_components):<5} "
-                f"alpha={alpha:<10g} "
-                f"weighted validation MAE={mae:.3f} cm"
-            )
-
-            if best is None or mae < best[0]:
-                best = (
-                    mae,
-                    alpha,
-                    n_components,
-                    model,
-                )
-
-    _, alpha, n_components, model = best
-
-    print(f"\nSelected PCA components: {n_components}")
     print(f"Selected alpha: {alpha}")
-
-    if n_components is not None:
-        explained = model.named_steps[
-            "pca"
-        ].explained_variance_ratio_.sum()
-
-        print(f"Explained variance: {explained:.2%}")
 
 
     # ========================================================
@@ -493,7 +436,6 @@ def main():
         "crop_px": args.crop_px,
         "crop_m": args.crop_m,
         "use_depth": args.use_depth,
-        "pca_components": n_components,
         "metrics": {},
     }
 
