@@ -10,4 +10,5 @@ trimesh==5.2.2
 urllib3==2.8.0
 joblib==1.6.0
 scikit-image==0.26.0
-scikit-learn==1.9.1
+scikit-learn==1.9.1torch==2.15.0
+torchvision==0.29.2
