@@ -8,3 +8,6 @@ plyfile==1.1.5
 scipy==1.18.1
 trimesh==5.2.2
 urllib3==2.8.0
+joblib==1.6.0
+scikit-image==0.26.0
+scikit-learn==1.9.1
