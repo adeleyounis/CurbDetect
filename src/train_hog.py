@@ -13,8 +13,6 @@ from skimage.feature import hog
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-from sklearn.kernel_ridge import KernelRidge
-
 
 # ============================================================
 # DATASET LOADING
