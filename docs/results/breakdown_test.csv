@@ -1,0 +1,121 @@
+group_type,group,model_key,model,n,wmae,bias
+drive,2013_05_28_drive_0000_sync,constant_median,constant median,57,2.0406189872130427,1.1132898608903226
+drive,2013_05_28_drive_0000_sync,constant_mean,constant mean,57,2.1249884322281853,1.3520748175959503
+drive,2013_05_28_drive_0000_sync,median_by_side,median by side,57,2.051013671714009,1.031063788129379
+drive,2013_05_28_drive_0000_sync,median_by_depth,median by depth,57,2.0137480680401008,0.7112956656015326
+drive,2013_05_28_drive_0000_sync,median_by_side_depth,median by side depth,57,2.045127955210859,0.6517856463863065
+drive,2013_05_28_drive_0000_sync,metadata_depth,metadata depth,57,2.0269266480028634,1.0809352920352957
+drive,2013_05_28_drive_0000_sync,metadata_depth_side,metadata depth side,57,2.0509777571822085,1.115542956951142
+drive,2013_05_28_drive_0000_sync,metadata_ridge,metadata ridge,57,2.0255822788380766,0.8834371268616806
+drive,2013_05_28_drive_0000_sync,hog_96_image,"HOG + ridge, 96 px, image only",57,1.7568639439634168,0.7493644578196532
+drive,2013_05_28_drive_0000_sync,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",57,1.6141673656450801,0.5928266237172485
+drive,2013_05_28_drive_0000_sync,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",57,1.8954569366292624,0.4480183927412406
+drive,2013_05_28_drive_0000_sync,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",57,1.7740447778943305,0.5021877595685224
+drive,2013_05_28_drive_0010_sync,constant_median,constant median,337,2.672872380437333,-2.2940842573181452
+drive,2013_05_28_drive_0010_sync,constant_mean,constant mean,337,2.5088055020981734,-2.055299300612518
+drive,2013_05_28_drive_0010_sync,median_by_side,median by side,337,2.5735676687099747,-2.195979939522862
+drive,2013_05_28_drive_0010_sync,median_by_depth,median by depth,337,2.767190721786328,-2.2625565445819786
+drive,2013_05_28_drive_0010_sync,median_by_side_depth,median by side depth,337,2.635323806257354,-2.1021560861649338
+drive,2013_05_28_drive_0010_sync,metadata_depth,metadata depth,337,2.523668527253072,-1.8550050391072892
+drive,2013_05_28_drive_0010_sync,metadata_depth_side,metadata depth side,337,2.466824528810442,-1.8955189959438883
+drive,2013_05_28_drive_0010_sync,metadata_ridge,metadata ridge,337,2.0054019242457195,-1.2752063987904727
+drive,2013_05_28_drive_0010_sync,hog_96_image,"HOG + ridge, 96 px, image only",337,2.1417676110990915,-1.472851512608981
+drive,2013_05_28_drive_0010_sync,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",337,1.4285129882902627,-0.7147286118213759
+drive,2013_05_28_drive_0010_sync,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",337,2.0387946658709515,-1.4749309789704053
+drive,2013_05_28_drive_0010_sync,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",337,1.50625961863697,-0.7582205384767924
+depth,<6 m,constant_median,constant median,73,2.731585618260967,-1.7968118292220119
+depth,<6 m,constant_mean,constant mean,73,2.602589862794579,-1.5580268725163842
+depth,<6 m,median_by_side,median by side,73,2.573912561893068,-1.7016562288201809
+depth,<6 m,median_by_depth,median by depth,73,3.706857090969975,-3.221311829222012
+depth,<6 m,median_by_side_depth,median by side depth,73,3.46143376827771,-3.0590964538452963
+depth,<6 m,metadata_depth,metadata depth,73,3.124053163984632,-2.4660791465556344
+depth,<6 m,metadata_depth_side,metadata depth side,73,2.8121751746750574,-2.0706246748822377
+depth,<6 m,metadata_ridge,metadata ridge,73,3.02130048196574,-2.602227358231933
+depth,<6 m,hog_96_image,"HOG + ridge, 96 px, image only",73,2.397282339753927,-1.7766793169304889
+depth,<6 m,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",73,1.8710281755237947,-1.039499301353677
+depth,<6 m,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",73,1.7855341906316384,-0.7834315074279287
+depth,<6 m,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",73,1.7047866491880852,-0.966106556728461
+depth,6-8 m,constant_median,constant median,120,2.6593130952903214,-1.9603216723528378
+depth,6-8 m,constant_mean,constant mean,120,2.520107308059179,-1.7215367156472103
+depth,6-8 m,median_by_side,median by side,120,2.569807361425603,-1.890556766768016
+depth,6-8 m,median_by_depth,median by depth,120,2.8132145502975816,-2.1999216723528376
+depth,6-8 m,median_by_side_depth,median by side depth,120,2.659892423276067,-2.0729544030983162
+depth,6-8 m,metadata_depth,metadata depth,120,2.6591169661639387,-1.968724724612694
+depth,6-8 m,metadata_depth_side,metadata depth side,120,2.561461965515255,-1.8499460467225004
+depth,6-8 m,metadata_ridge,metadata ridge,120,1.8799153453106259,-1.0162532617192042
+depth,6-8 m,hog_96_image,"HOG + ridge, 96 px, image only",120,1.9101921732755236,-1.100304184916702
+depth,6-8 m,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",120,1.1482838871465504,-0.09565735252799717
+depth,6-8 m,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",120,1.9842548558486053,-1.2168613786787295
+depth,6-8 m,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",120,1.4202208524277267,-0.44831383283698323
+depth,8-10 m,constant_median,constant median,114,2.5235149912255594,-1.6711918574018534
+depth,8-10 m,constant_mean,constant mean,114,2.4054926856694254,-1.432406900696226
+depth,8-10 m,median_by_side,median by side,114,2.4653338608369526,-1.5788502758866745
+depth,8-10 m,median_by_depth,median by depth,114,2.3293667724577976,-1.255991857401853
+depth,8-10 m,median_by_side_depth,median by side depth,114,2.2532899842765333,-1.0394275264374104
+depth,8-10 m,metadata_depth,metadata depth,114,2.2316000060168486,-0.9594330008906807
+depth,8-10 m,metadata_depth_side,metadata depth side,114,2.2749074254349706,-1.1112025178359095
+depth,8-10 m,metadata_ridge,metadata ridge,114,1.762849255533845,-0.23542426277973577
+depth,8-10 m,hog_96_image,"HOG + ridge, 96 px, image only",114,2.0886142320098924,-0.9014550303870841
+depth,8-10 m,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",114,1.3281357861472773,-0.24938572337346476
+depth,8-10 m,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",114,2.1392222598136184,-1.2549417904788969
+depth,8-10 m,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",114,1.4905238112248798,-0.33864101184638074
+depth,10-12 m,constant_median,constant median,62,2.424422474766206,-1.854325590690457
+depth,10-12 m,constant_mean,constant mean,62,2.29678401444886,-1.615540633984829
+depth,10-12 m,median_by_side,median by side,62,2.3834800357752153,-1.868480977228248
+depth,10-12 m,median_by_depth,median by depth,62,2.0502078457272295,-1.0312255906904566
+depth,10-12 m,median_by_side_depth,median by side depth,62,2.10894418809661,-1.200805278698626
+depth,10-12 m,metadata_depth,metadata depth,62,1.834144279282432,-0.41922940445435586
+depth,10-12 m,metadata_depth_side,metadata depth side,62,2.007631209202658,-0.9223151210455494
+depth,10-12 m,metadata_ridge,metadata ridge,62,1.738978535438627,-0.7445942353247822
+depth,10-12 m,hog_96_image,"HOG + ridge, 96 px, image only",62,2.1330364220112,-1.1693379480841173
+depth,10-12 m,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",62,1.8455000533914907,-1.4389005973255815
+depth,10-12 m,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",62,2.0885311121995502,-1.5295514939936339
+depth,10-12 m,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",62,1.7531548817996274,-0.9616383674049662
+depth,>=12 m,constant_median,constant median,25,2.3351594621877996,-2.3110901905839354
+depth,>=12 m,constant_mean,constant mean,25,2.1337788151219015,-2.0723052338783083
+depth,>=12 m,median_by_side,median by side,25,2.2065827464972583,-2.1427101505526056
+depth,>=12 m,median_by_depth,median by depth,25,1.5502519954747191,-0.8195901905839356
+depth,>=12 m,median_by_side_depth,median by side depth,25,1.5983330989470024,-0.5155815577408404
+depth,>=12 m,metadata_depth,metadata depth,25,1.624286111532117,-0.025270403712412685
+depth,>=12 m,metadata_depth_side,metadata depth side,25,1.6275307866839648,-0.7519347543180055
+depth,>=12 m,metadata_ridge,metadata ridge,25,1.853528741425782,-1.5829032778464378
+depth,>=12 m,hog_96_image,"HOG + ridge, 96 px, image only",25,2.1747966657880484,-1.8565426175147677
+depth,>=12 m,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",25,2.6623071439099832,-2.6487229315030953
+depth,>=12 m,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",25,1.9363077551315577,-1.7117712974873263
+depth,>=12 m,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",25,1.7890724207894775,-1.5354997056435158
+side,left,constant_median,constant median,101,2.570920384560561,-1.0166054700376845
+side,left,constant_mean,constant mean,101,2.505852920544176,-0.777820513332057
+side,left,median_by_side,median by side,101,2.7028891359012226,-1.4406054700376845
+side,left,median_by_depth,median by depth,101,2.4665958589298786,-0.9986269813767406
+side,left,median_by_side_depth,median by side depth,101,2.6192147622929154,-1.4555619503979431
+side,left,metadata_depth,metadata depth,101,2.3846272840897687,-0.6163782646998363
+side,left,metadata_depth_side,metadata depth side,101,2.4995731804806702,-0.9631800843762797
+side,left,metadata_ridge,metadata ridge,101,2.0169797240709384,-0.7506512266639848
+side,left,hog_96_image,"HOG + ridge, 96 px, image only",101,1.9357640879831592,-0.6425553029340121
+side,left,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",101,1.4014470183778207,-0.5601097023397082
+side,left,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",101,1.796166369137534,-0.7487884128466447
+side,left,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",101,1.4620013490487753,-0.4815039853468368
+side,right,constant_median,constant median,293,2.5910301682004375,-2.1178387352321857
+side,right,constant_mean,constant mean,293,2.4376832185711867,-1.879053778526558
+side,right,median_by_side,median by side,293,2.428234044114797,-1.8637387352321841
+side,right,median_by_depth,median by depth,293,2.734809257543044,-2.1629282852395093
+side,right,median_by_side_depth,median by side depth,293,2.5301671905699425,-1.8193367781710432
+side,right,metadata_depth,metadata depth,293,2.480807386549867,-1.7533041188100507
+side,right,metadata_depth_side,metadata depth side,293,2.3766910742558767,-1.668275123687163
+side,right,metadata_ridge,metadata ridge,293,2.004986428292379,-1.0599713492383798
+side,right,hog_96_image,"HOG + ridge, 96 px, image only",293,2.1443009210592847,-1.356872045467513
+side,right,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",293,1.4732799940708632,-0.525019242725008
+side,right,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",293,2.1000890138575294,-1.3773577986493566
+side,right,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",293,1.5727292043042305,-0.6217926849407569
+all,all,constant_median,constant median,394,2.5856663195759464,-1.8241086464089429
+all,all,constant_mean,constant mean,394,2.4558660080386336,-1.585323689703315
+all,all,median_by_side,median by side,394,2.5014923328497756,-1.7508771140862796
+all,all,median_by_depth,median by depth,394,2.6632691507480377,-1.8523761649852908
+all,all,median_by_side_depth,median by side depth,394,2.553918698972718,-1.7223077327811183
+all,all,metadata_depth,metadata depth,394,2.455153430270547,-1.450053806030721
+all,all,metadata_depth_side,metadata depth side,394,2.409467210899207,-1.4802063147695221
+all,all,metadata_ridge,metadata ridge,394,2.008185379818509,-0.9774669153911636
+all,all,hog_96_image,"HOG + ridge, 96 px, image only",394,2.0886782437952176,-1.1663435472249206
+all,all,hog_32_residual:depth+side+uv,"HOG + ridge, 32 px, image + depth+side+uv (residual)",394,1.4541201057913997,-0.534378861749642
+all,all,resnet_32_image,"ResNet-18 + ridge, 32 px, image only",394,2.0190242401619836,-1.2097005480387948
+all,all,resnet_32_residual:depth+side+uv,"ResNet-18 + ridge, 32 px, image + depth+side+uv (residual)",394,1.5431949504932108,-0.5843737170481176
