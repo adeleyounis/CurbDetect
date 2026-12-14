@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from annotate import reference as mr
+from annotate import reference
 from compute_slices import RUN_FILE, git_state
 
 DEFAULT_BLOCK_M = 100.0

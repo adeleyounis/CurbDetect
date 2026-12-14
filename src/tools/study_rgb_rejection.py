@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from dataset import data_loader
-import slice_computation.slice_pipeline as sp
+import slice_computation.pipeline as sp
 from slice_computation import positions
 
 # the rules of curb_rgb_edges._validate_edge_profile (read-only copies, used for the what-if)

@@ -23,7 +23,7 @@ A "site" is a place to measure one slice:
         sampling     how the anchors were proposed (saved in the candidates report)
 """
 import numpy as np
-import analyze_boundary
+from slice_computation import boundary_fit
 from slice_computation.points import ROAD_ID, SIDEWALK_ID
 
 
@@ -61,11 +61,11 @@ def band_site(fr, i, target, ground_visible, in_range, fit_config, road_id, side
     candidate_cloud = {k: val[idx[candidate_band]] for k, val in cloud.items()}
     band_seed = None if seed is None else seed + i
     if fit_config["refine_curb"]:
-        anchors, sampling = analyze_boundary.balanced_boundary_candidates(
+        anchors, sampling = boundary_fit.balanced_boundary_candidates(
             candidate_cloud, road_id, sidewalk_id, fr["cam_to_world"], n=candidate_num,
             seed=band_seed, slice_half_width_m=fit_config["slice_half_width_m"])
     else:
-        anchors = analyze_boundary.boundary_candidates(
+        anchors = boundary_fit.boundary_candidates(
             candidate_cloud, road_id, sidewalk_id, n=candidate_num, seed=band_seed)
         sampling = dict(method="legacy_random_spacing", min_spacing_m=5.0,
                         budget=candidate_num, proposed=len(anchors))

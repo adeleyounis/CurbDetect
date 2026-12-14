@@ -3,7 +3,7 @@
 import numpy as np
 import plotly.graph_objects as go
 
-import analyze_boundary
+from slice_computation import boundary_fit
 from viewer.data import (PICK, ROAD_RGB, SELECTED, SIDE_COLOR, SIDE_RGB, STEP_COLOR, _depth_description,
                          _evidence_tier, _has_actual_depth, hexc, label_colors)
 
@@ -140,7 +140,7 @@ def cross_section_figure(fr, k):
     if fit["width"] == 0:
         # Show both one-sided surface limits even for older uniformly sampled files.
         plot_s = np.unique(np.r_[plot_s, np.nextafter(fit["c"], -np.inf), fit["c"]])
-        plot_z = analyze_boundary.design_matrix(plot_s, fit["c"], 0.0) @ fit["beta"]
+        plot_z = boundary_fit.design_matrix(plot_s, fit["c"], 0.0) @ fit["beta"]
     fig.add_trace(go.Scatter(x=plot_s * 100, y=plot_z * 100, mode="lines",
                              name="fit", line=dict(color=hexc(SELECTED), width=1.25)))
     c, w = fit["c"] * 100, fit["width"] * 100

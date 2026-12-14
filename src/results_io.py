@@ -13,7 +13,7 @@ from pathlib import Path
 import json
 import numpy as np
 
-import analyze_boundary
+from slice_computation import boundary_fit
 
 FORMAT_VERSION = 1
 
@@ -82,7 +82,7 @@ def sample_profile(res, n_samples=200):
     fit = res["fit"]
     centers = res["bins"][0]
     s = np.linspace(centers.min(), centers.max(), n_samples)
-    z = analyze_boundary.design_matrix(s, fit["c"], fit["width"]) @ fit["beta"]
+    z = boundary_fit.design_matrix(s, fit["c"], fit["width"]) @ fit["beta"]
     xy = np.asarray(res["mean"]) + s[:, None] * np.asarray(res["normal"])
     return s, np.column_stack((xy, z))
 
@@ -91,7 +91,7 @@ def fitted_anchor_xyz(res):
     """World position of the fitted curb centre, shared by filtering and saving."""
     fit = res["fit"]
     c = fit["c"]
-    z_c = analyze_boundary.design_matrix(np.array([c]), c, fit["width"]) @ fit["beta"]
+    z_c = boundary_fit.design_matrix(np.array([c]), c, fit["width"]) @ fit["beta"]
     return np.r_[np.asarray(res["mean"]) + c * np.asarray(res["normal"]), z_c[0]]
 
 

@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import minimum_filter
 
-import analyze_boundary
+from slice_computation import boundary_fit
 from dataset import data_loader
 import legacy.results_io as results_io
 
@@ -87,12 +87,12 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
         band = ground_visible & (np.abs(z - target) <= band_halfwidth)
         depth_cloud = {k: val[idx[band]] for k, val in cloud.items()}
         band_seed = None if seed is None else seed + i
-        anchors = analyze_boundary.boundary_candidates(depth_cloud, road_id, sidewalk_id,
+        anchors = boundary_fit.boundary_candidates(depth_cloud, road_id, sidewalk_id,
                                                        n=candidate_num, seed=band_seed)
         result, anchor_used = None, None
         kw = {} if along_length is None else dict(along_half=along_length / 2)
         for anchor in anchors:  # first candidate that gives a fit, as in the notebook
-            cand = analyze_boundary.boundary_estimator(depth_cloud, anchor, road_id, sidewalk_id, **kw)
+            cand = boundary_fit.boundary_estimator(depth_cloud, anchor, road_id, sidewalk_id, **kw)
             if cand is not None:
                 result, anchor_used = cand, anchor
                 break
@@ -100,7 +100,7 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
         cloud_idx = side = None
         if result is not None:
             cloud_idx = idx[np.flatnonzero(band)[result["point_idx"]]]
-            side = analyze_boundary.get_curb_side(result, fr["cam_to_world"], fr["proj_matrix"])
+            side = boundary_fit.get_curb_side(result, fr["cam_to_world"], fr["proj_matrix"])
             fit = result["fit"]
             # result["rise"] = analyze_boundary.local_rise(result["pts"], result["z"], fit["c"], fit["width"])
 

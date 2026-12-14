@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 from scipy.spatial import cKDTree
 
-import analyze_boundary
+from slice_computation import boundary_fit
 import results_io
 
 
@@ -224,7 +224,7 @@ class Frame:
                  else np.array([c - w / 2, c + w / 2]))
         ss = np.unique(np.r_[np.linspace(lo, hi, n), kinks[(kinks > lo) & (kinks < hi)]])
         n = len(ss)
-        zz = analyze_boundary.design_matrix(ss, c, w) @ beta
+        zz = boundary_fit.design_matrix(ss, c, w) @ beta
         nrm = np.asarray(s["normal"], float)
         tan = np.array([-nrm[1], nrm[0]])
         support, source = _slice_along_extent(s, self.fit_config)
@@ -247,7 +247,7 @@ class Frame:
         # curb edges (bottom and top of the ramp), as 3D segments along the curb
         edges = []
         for se in kinks:
-            z = analyze_boundary.design_matrix(np.array([se]), c, w) @ beta
+            z = boundary_fit.design_matrix(np.array([se]), c, w) @ beta
             p = np.asarray(s["mean"]) + se * nrm
             edges.append(np.array([np.r_[p + a0 * tan, z], np.r_[p + a1 * tan, z]]))
         s["edges_xyz"] = np.array(edges)                             # (2, 2, 3)

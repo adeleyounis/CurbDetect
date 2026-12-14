@@ -10,7 +10,7 @@ Units: metres everywhere, except keys ending in _cm.
 from pathlib import Path
 import numpy as np
 
-import analyze_boundary
+from slice_computation import boundary_fit
 
 FORMAT_VERSION = 3  # 2: adds along_length_m; 3: adds local rise (rise_cm, ...)
 
@@ -36,7 +36,7 @@ def sample_profile(res, n_samples=200):
     fit = res["fit"]
     centers = res["bins"][0]
     s = np.linspace(centers.min(), centers.max(), n_samples)
-    z = analyze_boundary.design_matrix(s, fit["c"], fit["width"]) @ fit["beta"]
+    z = boundary_fit.design_matrix(s, fit["c"], fit["width"]) @ fit["beta"]
     xy = np.asarray(res["mean"]) + s[:, None] * np.asarray(res["normal"])
     return s, np.column_stack((xy, z))
 
@@ -84,7 +84,7 @@ def save_frame_results(path, results, cloud, vis_idx, cam_to_world, proj_matrix,
 
         s, xyz = sample_profile(res, n_curve)
         c = fit["c"]
-        z_c = analyze_boundary.design_matrix(np.array([c]), c, fit["width"]) @ fit["beta"]
+        z_c = boundary_fit.design_matrix(np.array([c]), c, fit["width"]) @ fit["beta"]
         anchor = np.r_[np.asarray(res["mean"]) + c * np.asarray(res["normal"]), z_c[0]]
 
         distances.append(item["depth"]); anchors_3d.append(anchor)
@@ -92,7 +92,7 @@ def save_frame_results(path, results, cloud, vis_idx, cam_to_world, proj_matrix,
         s_steps.append(res["s_step"]); steps_cm.append(res["step_cm"])
         ramp_cm.append(res["ramp_width_cm"]); side_slope.append(res["sidewalk_slope"])
         betas.append(fit["beta"]); cs.append(c); widths.append(fit["width"]); mses.append(fit["mse"])
-        rise = res.get("rise") or analyze_boundary.local_rise(res["pts"], res["z"], c, fit["width"])
+        rise = res.get("rise") or boundary_fit.local_rise(res["pts"], res["z"], c, fit["width"])
         rises.append(rise["rise_cm"]); rise_road_z.append(rise["road_z"]); rise_side_z.append(rise["side_z"])
         rise_n.append((rise["n_road"], rise["n_side"]))
         sides.append(item.get("side") or "unknown")
