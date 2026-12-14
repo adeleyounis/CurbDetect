@@ -1,7 +1,7 @@
 """
 Sanity checks for the updated analyze_boundary.py and results_io.py on real KITTI-360 frames.
 
-Run from src/ (next to data_loader.py, analyze_boundary.py, results_io.py):
+Run from src/ :
 
     python check_pipeline.py --frames 250 325 1000
 """

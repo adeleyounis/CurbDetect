@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 
-from dataset import browse, frames, manifest, report, splits
+from dataset import browse, frames, manifest, report, splits, data_loader
 
 OUTPUTS = Path.cwd().parent / "outputs"
 DEFAULT_SEQ = "2013_05_28_drive_0000_sync"
@@ -21,7 +21,6 @@ def cmd_build(a, rest):
     if any(r in ("--frames", "--range") for r in rest):
         frame_args = []
     else:
-        import data_loader
         sel = frames.select_frames(data_loader.load_cam0_to_world(a.root, a.seq), a.every_m, a.window_m,
                                    a.max_turn_deg, a.select_range)
         frames.summarize(sel, a.every_m)

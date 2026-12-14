@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
 
-import data_loader
+from dataset import data_loader
 import legacy.slice_pipeline as sp
 
 GROUND_LABELS = (sp.ROAD_ID, sp.SIDEWALK_ID)   # road 7, sidewalk 8

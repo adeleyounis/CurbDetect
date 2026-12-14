@@ -17,7 +17,7 @@ import numpy as np
 from scipy.ndimage import minimum_filter
 
 import analyze_boundary
-import data_loader
+from dataset import data_loader
 import legacy.results_io as results_io
 
 # defaults (same values as the notebook)

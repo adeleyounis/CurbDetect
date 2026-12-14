@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import minimum_filter
 
-import data_loader
+from dataset import data_loader
 
 # defaults (same values as the notebook)
 DEFAULT_SEQ = "2013_05_28_drive_0000_sync"

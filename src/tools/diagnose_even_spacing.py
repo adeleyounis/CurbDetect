@@ -31,7 +31,7 @@ from pathlib import Path
 import numpy as np
 
 import curb_rgb_edges
-import data_loader
+from dataset import data_loader
 import slice_pipeline as sp
 from slice_computation import positions
 

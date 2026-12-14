@@ -31,6 +31,8 @@ from pathlib import Path
 import numpy as np
 
 import slice_pipeline as sp
+from slice_computation import positions
+from dataset import data_loader
 
 RUN_FILE = "run.json"
 RUN_FORMAT_VERSION = 1
@@ -139,8 +141,7 @@ def main(argv=None):
     hi = 20.0 if fit_kwargs["max_depth_m"] is None else fit_kwargs["max_depth_m"]
     print(f"One slice every {a.spacing:g} m along each curb (stations offset {a.spacing_offset:g} m), "
           f"camera depth {lo:g}-{hi:g} m")
-    from slice_computation import positions
-    import data_loader
+
     drive_path = positions.drive_path(data_loader.load_cam0_to_world(a.root, a.seq))      # once per drive
     if a.refine_curb:
         print(f"Refinement mode: {a.validation_mode}; image-supported boundary heights "

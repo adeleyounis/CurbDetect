@@ -49,7 +49,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from scipy.spatial import cKDTree
 
-import train_hog as H
+import models.hog as H
 
 HERE = Path(__file__).resolve().parent
 
@@ -255,7 +255,7 @@ def extract_features(family, crop, t, root, args):
         print()
         return np.stack(out)
     if "mod" not in _RESNET:
-        import train_resnet as R
+        import models.resnet as R
         dev = R.choose_device(args.device)
         log("    ResNet device:", dev)
         _RESNET["mod"], _RESNET["dev"] = R, dev
