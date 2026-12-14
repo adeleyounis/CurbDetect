@@ -50,8 +50,9 @@ import matplotlib.pyplot as plt
 from scipy.spatial import cKDTree
 
 import models.hog as H
+from dataset.loading import load_dataset
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1]
 
 ALPHAS_DEFAULT = [1, 10, 100, 300, 500, 1000, 2000, 3000, 10000, 30000]
 META_ALPHAS = [0.01, 0.1, 1, 10, 100, 1000, 10000]
@@ -384,7 +385,7 @@ def main():
 
     manifest = args.dataset / "manifest.csv"
     splits = args.dataset / "splits" / args.split / "splits.csv"
-    data = H.load_dataset(manifest, splits)
+    data = load_dataset(manifest, splits)
     log("Split counts:", {s: len(r) for s, r in data.items()})
     tag = f"{sha(manifest)[:10]}_{sha(splits)[:10]}"
 

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from dataset.loading import key, load_dataset
-from dataset.crops import image_path, load_image
+from dataset.crops import image_path, load_image, extract_crop
 
 import joblib
 import numpy as np
@@ -25,7 +25,6 @@ from sklearn.preprocessing import StandardScaler
 WEIGHTS = ResNet18_Weights.IMAGENET1K_V1
 
 def get_crop(row, args):
-
     image = load_image(image_path(row, args.root))
 
     H, W = image.shape[:2]
@@ -40,24 +39,7 @@ def get_crop(row, args):
     ):
         raise ValueError(f"Invalid curb anchor: {key(row)}")
 
-    # Same fixed-pixel crop as the HOG baseline.
-    side = args.crop_px
-
-    x0 = round(u - side / 2)
-    y0 = round(v - side / 2)
-
-    # Pad image boundaries using edge pixels.
-    xx = np.clip(np.arange(x0, x0 + side), 0, W - 1)
-
-    yy = np.clip(np.arange(y0, y0 + side), 0, H - 1)
-
-    crop = Image.fromarray(image[np.ix_(yy, xx)])
-
-    # Normalize left/right curb orientation.
-    if row["camera_side"] == "left":
-        crop = ImageOps.mirror(crop)
-
-    return crop
+    return extract_crop(image, u, v, args.crop_px, mirror=row["camera_side"] == "left")
 
 
 def choose_device(name):
@@ -242,9 +224,7 @@ def main():
     ap.add_argument(
         "--root",
         type=Path,
-        default=Path(__file__).resolve().parents[1]
-        / "KITTI-360",
-    )
+        default=Path(__file__).resolve().parents[2] / "KITTI-360")
 
     ap.add_argument(
         "--crop-px",

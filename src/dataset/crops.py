@@ -33,3 +33,20 @@ def load_image(path, grayscale=False):
             return np.asarray(ImageOps.grayscale(im)).copy()
 
         return np.asarray(im.convert("RGB")).copy()
+
+
+def extract_crop(image, u, v, side, mirror=False):
+    H, W = image.shape[:2]
+
+    x0 = round(u - side / 2)
+    y0 = round(v - side / 2)
+
+    xx = np.clip(np.arange(x0, x0 + side), 0, W - 1)
+    yy = np.clip(np.arange(y0, y0 + side), 0, H - 1)
+
+    crop = Image.fromarray(image[np.ix_(yy, xx)])
+
+    if mirror:
+        crop = ImageOps.mirror(crop)
+
+    return crop

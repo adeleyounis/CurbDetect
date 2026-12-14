@@ -14,8 +14,8 @@ import numpy as np
 
 import analyze_boundary
 import results_io
-import slice_pipeline as sp
-from slice_pipeline import load_frame, run_slices
+import slice_computation.slice_pipeline as sp
+from slice_computation.slice_pipeline import load_frame, run_slices
 
 try:
     import analyze_boundary_old

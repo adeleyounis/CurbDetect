@@ -38,7 +38,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 # Reuse the exact loader (manifest/split hash check, gap removal, photo-leak check) and the metrics.
-from models.hog import key, load_dataset, scores
+from dataset.loading import key, load_dataset
+from models.hog import scores
 
 PRIMARY = "constant_weighted_median"
 META_FEATURES = ["camera_depth_m", "camera_side_is_left", "u", "v", "focal_px"]

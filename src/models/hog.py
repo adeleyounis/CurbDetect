@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from dataset.loading import key, load_dataset
-from dataset.crops import image_path, load_image
+from dataset.crops import image_path, load_image, extract_crop
 
 import joblib
 import numpy as np
@@ -48,29 +48,11 @@ def features(row, args):
 
         side = max(2, round(args.crop_m * focal / depth))
 
-    # Crop around the known curb location.
-    x0 = round(u - side / 2)
-    y0 = round(v - side / 2)
+    crop = extract_crop(image, u, v, side, mirror=row["camera_side"] == "left")
 
-    # Edge padding preserves the centre near image borders.
-    xx = np.clip(np.arange(x0, x0 + side), 0, W - 1)
+    crop = crop.resize((128, 128), Image.Resampling.BILINEAR)
 
-    yy = np.clip(np.arange(y0, y0 + side), 0, H - 1)
-
-    crop = Image.fromarray(image[np.ix_(yy, xx)])
-
-    # Normalize curb orientation.
-    if row["camera_side"] == "left":
-        crop = ImageOps.mirror(crop)
-
-    crop = crop.resize(
-        (128, 128),
-        Image.Resampling.BILINEAR,
-    )
-
-    image = np.asarray(
-        crop, dtype=np.float32
-    ) / 255.0
+    image = np.asarray(crop, dtype=np.float32) / 255.0
 
     # Histogram of Oriented Gradients.
     vector = hog(
@@ -164,9 +146,7 @@ def main():
     ap.add_argument(
         "--root",
         type=Path,
-        default=Path(__file__).resolve().parents[1]
-        / "KITTI-360",
-    )
+        default=Path(__file__).resolve().parents[2] / "KITTI-360")
 
     ap.add_argument(
         "--crop-px", type=int, default=128

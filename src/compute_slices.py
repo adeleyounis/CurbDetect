@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
-import slice_pipeline as sp
+import slice_computation.slice_pipeline as sp
 from slice_computation import positions
 from dataset import data_loader
 

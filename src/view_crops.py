@@ -29,7 +29,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
-from models.hog import image_path, key, load_dataset
+from dataset.loading import key, load_dataset
+from dataset.crops import image_path
 
 BOX_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
 

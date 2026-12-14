@@ -32,7 +32,7 @@ import numpy as np
 
 import curb_rgb_edges
 from dataset import data_loader
-import slice_pipeline as sp
+import slice_computation.slice_pipeline as sp
 from slice_computation import positions
 
 # outcome -> (short code on the photo, colour). Matched on the full "stage:reason", or on the stage for geometry_validation.
