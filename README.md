@@ -245,20 +245,7 @@ After model configurations are fixed, run the same comparison command with `--ev
 
 Feature extraction is cached. When changing crop or descriptor code during a refactor, supply a fresh `--cache` directory so old cached features cannot hide changes. See saved `settings.json` for the exact experiment configuration and hashes.
 
-### Robustness checks
 
-```bash
-python -m models.sanity_checks "$DATA" \
-  --split "$SPLIT" --compare-dir ../outputs/compare \
-  --configs hog:32:residual:depth+side+uv resnet:32:residual:depth+side+uv \
-  --device cpu --out ../outputs/sanity
-```
+## AI Usage Disclosure
 
-These checks compare real image features with random features, shuffled labels, and perturbed anchors on the development data. They test visual contribution and localization sensitivity, not absolute anchor accuracy or systematic label bias.
-
-### Inspect crops
-
-```bash
-python view_crops.py "$DATA" --split "$SPLIT" \
-  --which val --crop-px 32 64 96 128 --n 10
-````
+Generative AI was used throughout this project to assist with code development and debugging. The authors take responsibility for the final implementation, experimental results, and interpretation of the findings.
