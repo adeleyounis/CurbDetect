@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-import manual_reference
+from annotate import reference
 from compute_slices import RUN_FILE, git_state
 
 DEFAULT_BLOCK_M = 100.0
@@ -74,7 +74,7 @@ def _num(value, digits):
 def run_rows(run_dir, block_m):
     """All rows for one run folder (one row per accepted slice)."""
     run_dir = Path(run_dir)
-    samples = manual_reference.load_samples(run_dir)    # one run at a time: ids can repeat across runs
+    samples = reference.load_samples(run_dir)    # one run at a time: ids can repeat across runs
     by_file = {}
     for sample in samples:
         by_file.setdefault(sample["source"]["path"], []).append(sample)

@@ -30,9 +30,9 @@ from pathlib import Path
 
 import numpy as np
 
-import curb_rgb_edges
-import data_loader
-import slice_pipeline as sp
+from slice_computation import rgb_refinement
+from dataset import data_loader
+import slice_computation.pipeline as sp
 from slice_computation import positions
 
 # outcome -> (short code on the photo, colour). Matched on the full "stage:reason", or on the stage for geometry_validation.
@@ -332,7 +332,7 @@ def photo_picture(fr, rows, path, settings=""):
             ax.plot(top[:, 0], top[:, 1], "--", c=col, lw=2.2, path_effects=outline)
             c = top.mean(axis=0)
         elif a.get("anchor_xy") is not None:
-            p, _, ok = curb_rgb_edges.project_world_points(np.array([[*a["anchor_xy"], ground_z]]), fr["cam_to_world"],
+            p, _, ok = rgb_refinement.project_world_points(np.array([[*a["anchor_xy"], ground_z]]), fr["cam_to_world"],
                                                            fr["proj_matrix"])
             if not ok[0]:
                 continue
@@ -535,7 +535,7 @@ def diagnose(fr, fit_kwargs, spacing, path, offset=0.0, outdir=None, bands=0, ba
     hi = 20.0 if fit_kwargs["max_depth_m"] is None else fit_kwargs["max_depth_m"]
     settings = (f"spacing {spacing:g} m, offset {offset:g} m, slice half-width {fit_kwargs['slice_half_width_m']:g} m, "
                 f"depth {lo:g}-{hi:g} m, refine {'on' if fit_kwargs['refine_curb'] else 'off'}")
-    changed = {k: v for k, v in curb_rgb_edges.RGB_RULES.items() if v != curb_rgb_edges.DEFAULT_RGB_RULES[k]}
+    changed = {k: v for k, v in rgb_refinement.RGB_RULES.items() if v != rgb_refinement.DEFAULT_RGB_RULES[k]}
     if changed and fit_kwargs["refine_curb"]:
         settings += ", RELAXED RGB rules " + ", ".join(f"{k}={v:g}" for k, v in changed.items())
     print(f"frame {fr['frame']}: {len(fr['z'])} visible points, depth {fr['z'].min():.1f}-{fr['z'].max():.1f} m")

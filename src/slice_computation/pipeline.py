@@ -20,8 +20,8 @@ keep working.
 """
 import numpy as np
 
-import analyze_boundary
-import curb_rgb_edges
+from slice_computation import boundary_fit
+from slice_computation import rgb_refinement
 from slice_computation import measure, positions
 from slice_computation.config import (DEFAULT_ACROSS_HALF_WIDTH_M, _PIPELINE_ONLY_OPTIONS, _validate_fitting_kwargs,
                                       acceptance_policy, candidate_budget)
@@ -112,7 +112,7 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
 
     rgb_context = None
     if fit_config["refine_curb"]:
-        rgb_context = curb_rgb_edges.prepare_rgb_context(
+        rgb_context = rgb_refinement.prepare_rgb_context(
             fr["img_path"], lidar_uvz=(fr["u"], fr["v"], fr["z"]))
         if tuple(rgb_context["shape"]) != (fr["H"], fr["W"]):
             raise ValueError("RGB image dimensions do not match camera calibration; "
@@ -136,7 +136,7 @@ def run_slices(fr, road_id=ROAD_ID, sidewalk_id=SIDEWALK_ID, n=10, candidate_num
         cloud_idx = side = None
         if result is not None:
             cloud_idx = idx[np.flatnonzero(band)[result["point_idx"]]]
-            side = analyze_boundary.get_curb_side(result, fr["cam_to_world"], fr["proj_matrix"])
+            side = boundary_fit.get_curb_side(result, fr["cam_to_world"], fr["proj_matrix"])
 
         out.append(dict(
             depth=target, target_depth=target, camera_depth_m=actual_depth, camera_side=accepted_camera_side,

@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter, map_coordinates, minimum_filter, sobel
+from slice_computation.surface_fit import with_vertical_surfaces
 
 VALIDATION_METHOD = "normal_gradient_profile_balanced_v1"
 BALANCED_VALIDATION_METHOD = VALIDATION_METHOD  # Compatibility name for saved-policy consumers.
@@ -472,11 +473,10 @@ def refine_top_edge(res, rgb_context, cam_to_world, proj_matrix, *, validation_m
     if np.median(np.abs(residuals - delta)) > base_cost + 0.3 * sigma:
         return finish("unverified", "correction_not_supported_by_lidar")
 
-    from curb_surface_fit import with_vertical_surfaces
 
     shifted_sidewalk = sidewalk.copy()
     shifted_sidewalk[1] += delta
-    out = with_vertical_surfaces(out, c, road, shifted_sidewalk)
+    out = surface_fit.with_vertical_surfaces(out, c, road, shifted_sidewalk)
     diagnostics.update(status="accepted", decision="accepted", validated=True,
                        image_boundary_supported=True, evidence_tier="raised_top",
                        height_discontinuity_resolved=True,

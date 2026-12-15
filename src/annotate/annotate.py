@@ -1,11 +1,3 @@
-"""Blind, two-click manual height references for saved curb slices.
-
-Run from src:
-    python annotate_heights.py ../outputs/balanced_check --annotations ../outputs/manual_labels.json
-
-The browser receives raw points and manual annotations only. Compare predictions
-later with manual_reference.py evaluate. No original NPZ files are modified.
-"""
 import argparse
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,8 +9,7 @@ import threading
 from urllib.parse import parse_qs, urlparse
 import webbrowser
 
-import manual_reference as mr
-
+from annotate import reference as mr
 
 class AnnotationServer(ThreadingHTTPServer):
     daemon_threads = True

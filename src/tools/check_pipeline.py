@@ -1,7 +1,7 @@
 """
 Sanity checks for the updated analyze_boundary.py and results_io.py on real KITTI-360 frames.
 
-Run from src/ (next to data_loader.py, analyze_boundary.py, results_io.py):
+Run from src/ :
 
     python check_pipeline.py --frames 250 325 1000
 """
@@ -12,10 +12,11 @@ from pathlib import Path
 
 import numpy as np
 
-import analyze_boundary
+from slice_computation import boundary_fit
 import results_io
-import slice_pipeline as sp
-from slice_pipeline import load_frame, run_slices
+import slice_computation.pipeline as sp
+from slice_computation.pipeline import load_frame, run_slices
+from slice_computation import rgb_refinement
 
 try:
     import analyze_boundary_old
@@ -85,7 +86,7 @@ def check_frame(fr, road_id, sidewalk_id, out_dir, n=10, candidate_num=None, see
                and np.isclose(fit["width"] * 100, res["ramp_width_cm"]),
                f"{tag}: fit dict agrees with step_cm / s_step / ramp_width_cm")
         cx, cz = res["fit_curve"]
-        rep.ok(np.allclose(analyze_boundary.design_matrix(cx, fit["c"], fit["width"]) @ fit["beta"], cz),
+        rep.ok(np.allclose(boundary_fit.design_matrix(cx, fit["c"], fit["width"]) @ fit["beta"], cz),
                f"{tag}: beta reproduces fit_curve")
         if fit_kwargs.get("refine_curb"):
             quality = res.get("refinement", {}).get("candidate_quality", {})
@@ -159,7 +160,7 @@ def check_frame(fr, road_id, sidewalk_id, out_dir, n=10, candidate_num=None, see
             rt &= sl["refinement"] == res.get("refinement", {})
             # the saved curve must lie on the fitted profile
             s_curve = (sl["curve_xyz"][:, :2] - sl["mean"]) @ sl["normal"]
-            z_model = analyze_boundary.design_matrix(s_curve, sl["fit"]["c"], sl["fit"]["width"]) @ sl["fit"]["beta"]
+            z_model = boundary_fit.design_matrix(s_curve, sl["fit"]["c"], sl["fit"]["width"]) @ sl["fit"]["beta"]
             rt &= np.allclose(sl["curve_xyz"][:, 2], z_model)
         rep.ok(bool(rt), "saved arrays match the in-memory results exactly")
         rep.ok(np.allclose(meta["all_heights_cm"], [r["height_cm"] for r in results], equal_nan=True),
@@ -189,11 +190,10 @@ def save_rgb_evidence_overlay(fr, results, path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from PIL import Image
-    import curb_rgb_edges
 
     with Image.open(fr["img_path"]) as image:
         rgb = np.asarray(image.convert("RGB"))
-    context = curb_rgb_edges.prepare_rgb_context(fr["img_path"])
+    context = rgb_refinement.prepare_rgb_context(fr["img_path"])
     magnitude = np.hypot(context["gx"], context["gy"])
     upper = max(float(np.percentile(magnitude, 99)), 0.02)
     fig, axes = plt.subplots(2, 1, figsize=(15, 8))

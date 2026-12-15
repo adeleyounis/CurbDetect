@@ -3,8 +3,10 @@ import argparse
 import csv
 import hashlib
 import json
-from functools import lru_cache
 from pathlib import Path
+
+from dataset.loading import key, load_dataset
+from dataset.crops import image_path, load_image, extract_crop
 
 import joblib
 import numpy as np
@@ -22,143 +24,8 @@ from sklearn.preprocessing import StandardScaler
 
 WEIGHTS = ResNet18_Weights.IMAGENET1K_V1
 
-
-# ============================================================
-# DATASET LOADING
-# ============================================================
-
-def key(row):
-    return row["run_id"], row["sample_id"]
-
-
-def read_csv(path):
-    with path.open(newline="", encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
-
-
-def load_dataset(manifest, splits):
-    # Verify that the splits belong to this manifest.
-    meta = splits.with_suffix(".meta.json")
-
-    if meta.exists():
-        expected = json.loads(
-            meta.read_text()
-        ).get("manifest_sha256")
-
-        actual = hashlib.sha256(
-            manifest.read_bytes()
-        ).hexdigest()
-
-        if expected and expected != actual:
-            raise ValueError(
-                "Split was generated from a different manifest."
-            )
-
-    rows = read_csv(manifest)
-    index = {key(r): r for r in rows}
-
-    if len(index) != len(rows):
-        raise ValueError("Duplicate manifest keys.")
-
-    data = {
-        s: [] for s in ("train", "val", "test")
-    }
-
-    seen = set()
-    photo_splits = {}
-
-    for r in read_csv(splits):
-
-        k, split = key(r), r["split"]
-
-        if k in seen or k not in index:
-            raise ValueError(
-                f"Duplicate or unknown split key: {k}"
-            )
-
-        seen.add(k)
-
-        # Exclude spatial safety-gap samples.
-        if split == "gap":
-            continue
-
-        if split not in data:
-            raise ValueError(
-                f"Unexpected split: {split}"
-            )
-
-        m = {
-            **index[k],
-            "split": split,
-            "dedup_weight": float(r["dedup_weight"]),
-        }
-
-        # Check that a photo does not cross splits.
-        photo = (m["seq"], m["frame"])
-
-        if (
-            photo in photo_splits
-            and photo_splits[photo] != split
-        ):
-            raise ValueError(
-                f"Photo crosses splits: {photo}"
-            )
-
-        photo_splits[photo] = split
-
-        data[split].append(m)
-
-    return data
-
-
-# ============================================================
-# IMAGE LOADING
-# ============================================================
-
-def image_path(row, root):
-
-    local = (
-        root
-        / "data_2d_raw"
-        / row["seq"]
-        / f"image_{int(row['cam_id']):02d}"
-        / "data_rect"
-        / f"{int(row['frame']):010d}.png"
-    )
-
-    if local.is_file():
-        return local
-
-    path = Path(row["image_path"])
-
-    if path.is_file():
-        return path
-
-    raise FileNotFoundError(
-        f"Image missing: {local} (original: {path})"
-    )
-
-
-@lru_cache(maxsize=4)
-def load_image(path):
-
-    with Image.open(path) as im:
-
-        # Unlike HOG, retain all three RGB channels.
-        return np.asarray(
-            im.convert("RGB")
-        ).copy()
-
-
-# ============================================================
-# CROP EXTRACTION
-# ============================================================
-
 def get_crop(row, args):
-
-    image = load_image(
-        image_path(row, args.root)
-    )
+    image = load_image(image_path(row, args.root))
 
     H, W = image.shape[:2]
 
@@ -170,43 +37,10 @@ def get_crop(row, args):
         and 0 <= u < W
         and 0 <= v < H
     ):
-        raise ValueError(
-            f"Invalid curb anchor: {key(row)}"
-        )
+        raise ValueError(f"Invalid curb anchor: {key(row)}")
 
-    # Same fixed-pixel crop as the HOG baseline.
-    side = args.crop_px
+    return extract_crop(image, u, v, args.crop_px, mirror=row["camera_side"] == "left")
 
-    x0 = round(u - side / 2)
-    y0 = round(v - side / 2)
-
-    # Pad image boundaries using edge pixels.
-    xx = np.clip(
-        np.arange(x0, x0 + side),
-        0,
-        W - 1,
-    )
-
-    yy = np.clip(
-        np.arange(y0, y0 + side),
-        0,
-        H - 1,
-    )
-
-    crop = Image.fromarray(
-        image[np.ix_(yy, xx)]
-    )
-
-    # Normalize left/right curb orientation.
-    if row["camera_side"] == "left":
-        crop = ImageOps.mirror(crop)
-
-    return crop
-
-
-# ============================================================
-# DEVICE SELECTION
-# ============================================================
 
 def choose_device(name):
 
@@ -221,10 +55,6 @@ def choose_device(name):
 
     return torch.device("cpu")
 
-
-# ============================================================
-# RESNET FEATURE EXTRACTOR
-# ============================================================
 
 def build_backbone(device):
 
@@ -262,11 +92,6 @@ def build_backbone(device):
     ])
 
     return model, preprocess
-
-
-# ============================================================
-# BATCH FEATURE EXTRACTION
-# ============================================================
 
 @torch.inference_mode()
 def extract(rows, args, backbone, preprocess, device):
@@ -331,11 +156,6 @@ def extract(rows, args, backbone, preprocess, device):
 
     return X, y, w
 
-
-# ============================================================
-# EVALUATION METRICS
-# ============================================================
-
 def scores(y, pred, w):
 
     err = pred - y
@@ -385,11 +205,6 @@ def scores(y, pred, w):
         ),
     }
 
-
-# ============================================================
-# MAIN TRAINING PIPELINE
-# ============================================================
-
 def main():
 
     ap = argparse.ArgumentParser(
@@ -409,9 +224,7 @@ def main():
     ap.add_argument(
         "--root",
         type=Path,
-        default=Path(__file__).resolve().parents[1]
-        / "KITTI-360",
-    )
+        default=Path(__file__).resolve().parents[2] / "KITTI-360")
 
     ap.add_argument(
         "--crop-px",

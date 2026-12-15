@@ -7,8 +7,8 @@ Stage 0 - settings: the fitting options shared by the compute/check tools, and t
 """
 import numpy as np
 
-import analyze_boundary
-import curb_rgb_edges
+from slice_computation import boundary_fit
+from slice_computation import rgb_refinement
 
 BALANCED_ACCEPTANCE_POLICY = "geometry_and_rgb_balanced_v3"
 DEFAULT_ACROSS_HALF_WIDTH_M = 3.0
@@ -42,7 +42,7 @@ def add_fitting_arguments(parser):
         "RGB check thresholds (only with --refine-curb; the defaults are the values used so far)",
         "Relaxing them accepts more slices. With non-default values every attempt also records what the default rules "
         "would have decided, so rescued slices can be found and audited afterwards.")
-    d = curb_rgb_edges.DEFAULT_RGB_RULES
+    d = rgb_refinement.DEFAULT_RGB_RULES
     rgb.add_argument("--rgb-rival-frac", type=float, default=None,
                      help=f"ambiguous_parallel_edges: reject when another edge is at least this fraction of the top edge's "
                           f"strength (default {d['rival_frac']}; 1.0 = reject only rivals as strong as the top edge)")
@@ -83,7 +83,7 @@ def _validate_fitting_kwargs(config):
         raise ValueError("min_depth_m must be smaller than max_depth_m")
     if config.get("refine_curb") and not config["include_vertical_step"]:
         raise ValueError("refine_curb=True requires include_vertical_step=True for a vertical facade")
-    analyze_boundary.validate_fit_parameters(
+    boundary_fit.validate_fit_parameters(
         **{k: v for k, v in config.items() if k not in _PIPELINE_ONLY_OPTIONS})
 
 
@@ -97,7 +97,7 @@ def fitting_kwargs(args):
                   min_depth_m=args.min_depth, max_depth_m=args.max_depth,
                   refine_curb=args.refine_curb, validation_mode="balanced")
     _validate_fitting_kwargs(config)
-    curb_rgb_edges.configure_rules(
+    rgb_refinement.configure_rules(
         rival_frac=getattr(args, "rgb_rival_frac", None), rival_floor=getattr(args, "rgb_rival_floor", None),
         rival_min_offset=getattr(args, "rgb_rival_min_offset", None),
         rival_corridor_px=getattr(args, "rgb_rival_corridor", None), contrast=getattr(args, "rgb_contrast", None),

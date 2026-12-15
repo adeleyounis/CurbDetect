@@ -13,7 +13,7 @@ observations; signed estimates are retained.
 """
 import numpy as np
 
-from curb_surface_fit import (BIN_WIDTH_M, MAX_EXTRAPOLATION_M, MAX_POINT_RMSE_M,
+from slice_computation.surface_fit import (BIN_WIDTH_M, MAX_EXTRAPOLATION_M, MAX_POINT_RMSE_M,
                               MIN_POINTS_PER_BIN, MIN_SUPPORT_BINS,
                               MIN_SUPPORT_SPAN_M)
 

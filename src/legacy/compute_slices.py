@@ -77,7 +77,7 @@ def main(argv=None):
     for frame, res, sides, h in rows:
         print(f" {frame:5d}  {res:<16}  {sides:<13}  {h}")
     if written:
-        print(f"\nview with:\n  python curb_viewer.py {written[0]}")
+        print(f"\nview with:\n  python -m viewer {written[0]}")
     return 0 if written else 1
 
 

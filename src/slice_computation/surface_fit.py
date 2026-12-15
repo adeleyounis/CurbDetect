@@ -12,7 +12,7 @@ from copy import deepcopy
 
 import numpy as np
 
-import analyze_boundary
+from slice_computation import boundary_fit
 
 
 BIN_WIDTH_M = 0.05
@@ -152,7 +152,7 @@ def with_vertical_surfaces(res, c, road_line, sidewalk_line):
     b = float(_line_values(road_line, c))
     h = float(_line_values(sidewalk_line, c) - b)
     beta = np.array([b, road_line[0], h, sidewalk_line[0], 0.0])
-    predicted = analyze_boundary.design_matrix(s[finite], c, 0.0) @ beta
+    predicted = boundary_fit.design_matrix(s[finite], c, 0.0) @ beta
     mse = float(np.mean((z[finite] - predicted) ** 2))
     out["fit"] = dict(c=c, width=0.0, beta=beta, mse=mse)
     out.update(s_step=c, step_cm=h * 100, sidewalk_slope=float(sidewalk_line[0]),
@@ -162,7 +162,7 @@ def with_vertical_surfaces(res, c, road_line, sidewalk_line):
     lo, hi = float(s[finite].min()), float(s[finite].max())
     kinks = np.array([np.nextafter(c, -np.inf), c])
     curve_s = np.unique(np.r_[np.linspace(lo, hi, 400), kinks[(kinks >= lo) & (kinks <= hi)]])
-    out["fit_curve"] = (curve_s, analyze_boundary.design_matrix(curve_s, c, 0.0) @ beta)
+    out["fit_curve"] = (curve_s, boundary_fit.design_matrix(curve_s, c, 0.0) @ beta)
 
     diagnostic = out.setdefault("refinement", {})
     diagnostic.update(road_line=road_line.tolist(), sidewalk_line=sidewalk_line.tolist(),

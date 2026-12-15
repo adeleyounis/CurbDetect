@@ -17,10 +17,10 @@ An accepted attempt returns the fit ("result"), the anchor that produced it, its
 """
 import numpy as np
 
-import analyze_boundary
-import curb_candidate_quality
-import curb_rgb_edges
-import curb_surface_fit
+from slice_computation import validation
+from slice_computation import boundary_fit
+from slice_computation import rgb_refinement
+from slice_computation import surface_fit
 import results_io
 from slice_computation.points import camera_side
 from slice_computation.positions import depth_in_range
@@ -41,7 +41,7 @@ def supported_rgb_evidence(edge, mode="balanced"):
 # ----------------------------------------------------------------------------- the checks
 # Each returns the (possibly updated) candidate, or None when it is rejected; `attempt` is updated either way.
 def _interior_fit(cand, attempt, road_id, sidewalk_id):
-    cand = curb_surface_fit.refine_vertical_surfaces(cand, road_id, sidewalk_id)
+    cand = surface_fit.refine_vertical_surfaces(cand, road_id, sidewalk_id)
     if cand is None:
         attempt.update(stage="interior_fit", reason="insufficient_reliable_surface_support")
         return None
@@ -51,7 +51,7 @@ def _interior_fit(cand, attempt, road_id, sidewalk_id):
 
 
 def _geometry_check(cand, attempt, validation_mode):
-    quality = curb_candidate_quality.assess_curb_candidate(cand, mode=validation_mode)
+    quality = validation.assess_curb_candidate(cand, mode=validation_mode)
     cand["refinement"]["initial_candidate_quality"] = quality
     cand["refinement"]["candidate_quality"] = quality
     attempt["initial_candidate_quality"] = quality
@@ -65,7 +65,7 @@ def _geometry_check(cand, attempt, validation_mode):
 
 def _rgb_check(cand, attempt, fr, fit_config, rgb_context, validation_mode):
     cand["refinement"]["slice_half_width_m"] = fit_config["slice_half_width_m"]
-    cand = curb_rgb_edges.refine_top_edge(
+    cand = rgb_refinement.refine_top_edge(
         cand, rgb_context, fr["cam_to_world"], fr["proj_matrix"],
         validation_mode=validation_mode)
     edge = cand.get("refinement", {}).get("rgb_edge", {})
@@ -85,7 +85,7 @@ def _final_geometry_check(cand, attempt, validation_mode):
     # A validated image correction still has to agree with the
     # observed surfaces. Save quality for the actual exported height.
     edge = cand.get("refinement", {}).get("rgb_edge", {})
-    final_quality = curb_candidate_quality.assess_curb_candidate(cand, mode=validation_mode)
+    final_quality = validation.assess_curb_candidate(cand, mode=validation_mode)
     cand["refinement"]["candidate_quality"] = final_quality
     attempt["candidate_quality"] = final_quality
     if final_quality.get("accepted") is not True:
@@ -140,7 +140,7 @@ def evaluate_candidate(fr, anchor, candidate_index, site, road_id, sidewalk_id, 
                    decision="unverified", stage="initial_fit", reason="no_initial_fit")
     if sampling.get("camera_sides"):
         attempt["camera_side"] = sampling["camera_sides"][candidate_index - 1]
-    cand = analyze_boundary.boundary_estimator(
+    cand = boundary_fit.boundary_estimator(
         site["depth_cloud"], anchor, road_id, sidewalk_id, **estimator_kwargs)
     if cand is None:
         return attempt, None

@@ -31,7 +31,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-import compare_models as C
+import models.compare_models as C
 
 H = C.H
 TOL = 0.05                 # cm: how close to the reference counts as "no better than"

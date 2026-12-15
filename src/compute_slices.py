@@ -6,7 +6,6 @@ Run from src/:
     python compute_slices.py --frames 250 325 --spacing 2 --min-depth 3 --max-depth 20
     python compute_slices.py --range 200 400 25        # frames 200, 225, ..., 375
     python compute_slices.py --frames 250 --out ../outputs/runs/my_run   # a named run (see below)
-    python curb_viewer.py ../outputs/slices/<file>.npz  # then look at a result
 
 Frames that can't be loaded (no pose, no static chunk) or give no fit are reported and skipped.
 
@@ -30,7 +29,9 @@ from pathlib import Path
 
 import numpy as np
 
-import slice_pipeline as sp
+import slice_computation.pipeline as sp
+from slice_computation import positions
+from dataset import data_loader
 
 RUN_FILE = "run.json"
 RUN_FORMAT_VERSION = 1
@@ -139,8 +140,7 @@ def main(argv=None):
     hi = 20.0 if fit_kwargs["max_depth_m"] is None else fit_kwargs["max_depth_m"]
     print(f"One slice every {a.spacing:g} m along each curb (stations offset {a.spacing_offset:g} m), "
           f"camera depth {lo:g}-{hi:g} m")
-    from slice_computation import positions
-    import data_loader
+
     drive_path = positions.drive_path(data_loader.load_cam0_to_world(a.root, a.seq))      # once per drive
     if a.refine_curb:
         print(f"Refinement mode: {a.validation_mode}; image-supported boundary heights "
@@ -223,7 +223,7 @@ def main(argv=None):
         print(f"\ncould not write {RUN_FILE}: {exc}")
 
     if written:
-        print(f"\nview with:\n  python curb_viewer.py {written[0]}")
+        print(f"\nview with:\n  python -m viewer {written[0]}")
     return 0 if written else 1
 
 

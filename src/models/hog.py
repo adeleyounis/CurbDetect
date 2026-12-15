@@ -3,8 +3,10 @@ import argparse
 import csv
 import hashlib
 import json
-from functools import lru_cache
 from pathlib import Path
+
+from dataset.loading import key, load_dataset
+from dataset.crops import image_path, load_image, extract_crop
 
 import joblib
 import numpy as np
@@ -15,135 +17,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.kernel_ridge import KernelRidge
 
-
-# ============================================================
-# DATASET LOADING
-# ============================================================
-
-def key(row):
-    return row["run_id"], row["sample_id"]
-
-
-def read_csv(path):
-    with path.open(newline="", encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
-
-
-def load_dataset(manifest, splits):
-    # Verify that the splits belong to this manifest.
-    meta = splits.with_suffix(".meta.json")
-
-    if meta.exists():
-        expected = json.loads(
-            meta.read_text()
-        ).get("manifest_sha256")
-
-        actual = hashlib.sha256(
-            manifest.read_bytes()
-        ).hexdigest()
-
-        if expected and expected != actual:
-            raise ValueError(
-                "Split was generated from a different manifest."
-            )
-
-    rows = read_csv(manifest)
-    index = {key(r): r for r in rows}
-
-    if len(index) != len(rows):
-        raise ValueError("Duplicate manifest keys.")
-
-    data = {
-        s: [] for s in ("train", "val", "test")
-    }
-
-    seen = set()
-    photo_splits = {}
-
-    for r in read_csv(splits):
-        k, split = key(r), r["split"]
-
-        if k in seen or k not in index:
-            raise ValueError(
-                f"Duplicate or unknown split key: {k}"
-            )
-
-        seen.add(k)
-
-        # Exclude Bia's spatial safety-gap samples.
-        if split == "gap":
-            continue
-
-        if split not in data:
-            raise ValueError(f"Unexpected split: {split}")
-
-        m = {
-            **index[k],
-            "split": split,
-            "dedup_weight": float(r["dedup_weight"]),
-        }
-
-        # Check that the same photo does not cross splits.
-        photo = m["seq"], m["frame"]
-
-        if (
-            photo in photo_splits
-            and photo_splits[photo] != split
-        ):
-            raise ValueError(f"Photo crosses splits: {photo}")
-
-        photo_splits[photo] = split
-
-        data[split].append(m)
-
-    return data
-
-
-# ============================================================
-# IMAGE LOADING
-# ============================================================
-
-def image_path(row, root):
-    # Resolve using the local KITTI-360 installation.
-    local = (
-        root
-        / "data_2d_raw"
-        / row["seq"]
-        / f"image_{int(row['cam_id']):02d}"
-        / "data_rect"
-        / f"{int(row['frame']):010d}.png"
-    )
-
-    if local.is_file():
-        return local
-
-    # Fall back to the original manifest path.
-    path = Path(row["image_path"])
-
-    if path.is_file():
-        return path
-
-    raise FileNotFoundError(
-        f"Image missing: {local} (original: {path})"
-    )
-
-
-@lru_cache(maxsize=4)
-def load_image(path):
-    with Image.open(path) as im:
-        return np.asarray(
-            ImageOps.grayscale(im)
-        ).copy()
-
-
-# ============================================================
-# CROP EXTRACTION AND HOG FEATURES
-# ============================================================
-
 def features(row, args):
-    image = load_image(
-        image_path(row, args.root)
-    )
+    image = load_image(image_path(row, args.root), grayscale=True)
 
     u = float(row["u"])
     v = float(row["v"])
@@ -169,44 +44,15 @@ def features(row, args):
         focal = float(row["focal_px"])
 
         if not np.isfinite(focal) or focal <= 0:
-            raise ValueError(
-                f"Invalid focal length: {key(row)}"
-            )
+            raise ValueError(f"Invalid focal length: {key(row)}")
 
-        side = max(
-            2,
-            round(args.crop_m * focal / depth)
-        )
+        side = max(2, round(args.crop_m * focal / depth))
 
-    # Crop around the known curb location.
-    x0 = round(u - side / 2)
-    y0 = round(v - side / 2)
+    crop = extract_crop(image, u, v, side, mirror=row["camera_side"] == "left")
 
-    # Edge padding preserves the centre near image borders.
-    xx = np.clip(
-        np.arange(x0, x0 + side), 0, W - 1
-    )
+    crop = crop.resize((128, 128), Image.Resampling.BILINEAR)
 
-    yy = np.clip(
-        np.arange(y0, y0 + side), 0, H - 1
-    )
-
-    crop = Image.fromarray(
-        image[np.ix_(yy, xx)]
-    )
-
-    # Normalize curb orientation.
-    if row["camera_side"] == "left":
-        crop = ImageOps.mirror(crop)
-
-    crop = crop.resize(
-        (128, 128),
-        Image.Resampling.BILINEAR,
-    )
-
-    image = np.asarray(
-        crop, dtype=np.float32
-    ) / 255.0
+    image = np.asarray(crop, dtype=np.float32) / 255.0
 
     # Histogram of Oriented Gradients.
     vector = hog(
@@ -300,9 +146,7 @@ def main():
     ap.add_argument(
         "--root",
         type=Path,
-        default=Path(__file__).resolve().parents[1]
-        / "KITTI-360",
-    )
+        default=Path(__file__).resolve().parents[2] / "KITTI-360")
 
     ap.add_argument(
         "--crop-px", type=int, default=128

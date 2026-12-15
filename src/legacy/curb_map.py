@@ -22,8 +22,9 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial import cKDTree
+from slice_computation import boundary_fit
 
-import data_loader
+from dataset import data_loader
 import legacy.slice_pipeline as sp
 
 GROUND_LABELS = (sp.ROAD_ID, sp.SIDEWALK_ID)   # road 7, sidewalk 8
@@ -142,7 +143,6 @@ def chunk_step_comparison(root, seq, split, frame, cam_id=0, n=10, seed=0, along
     (each chunk with all its labels, so the visibility filter sees the same occluders).
     Returns rows (depth, side, step per variant) and the chunk names.
     """
-    import analyze_boundary
     used = [c for c in chunks_for_frames(root, seq, split, [frame])]
     if len(used) < 2:
         return [], [p.name for _, _, p in used]
@@ -165,7 +165,7 @@ def chunk_step_comparison(root, seq, split, frame, cam_id=0, n=10, seed=0, along
             gv = np.isin(fr["cloud"]["semantic"][fr["idx"]], [sp.ROAD_ID, sp.SIDEWALK_ID])
             band = gv & (np.abs(fr["z"] - r["depth"]) <= 2.0)
             dc = {k: v[fr["idx"][band]] for k, v in fr["cloud"].items()}
-            res = analyze_boundary.boundary_estimator(dc, r["anchor"], sp.ROAD_ID, sp.SIDEWALK_ID, **kw)
+            res = boundary_fit.boundary_estimator(dc, r["anchor"], sp.ROAD_ID, sp.SIDEWALK_ID, **kw)
             row[name] = res
         rows.append(row)
     return rows, [p.name for _, _, p in used]
